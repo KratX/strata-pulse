@@ -19,9 +19,23 @@ function isPrivateIpv6(ip: string): boolean {
   const lower = ip.toLowerCase();
   if (lower === "::1" || lower === "::") return true;
   if (lower.startsWith("fc") || lower.startsWith("fd")) return true; // ULA
-  if (lower.startsWith("fe80")) return true; // link-local
-  if (lower.startsWith("::ffff:")) {
-    return isPrivateIpv4(lower.slice(7));
+  if (
+    lower.startsWith("fe8") ||
+    lower.startsWith("fe9") ||
+    lower.startsWith("fea") ||
+    lower.startsWith("feb")
+  ) {
+    return true; // link-local fe80::/10
+  }
+  const mappedDotted = lower.match(/(?:^|:)ffff:(\d{1,3}(?:\.\d{1,3}){3})$/);
+  if (mappedDotted && mappedDotted[1]) {
+    return isPrivateIpv4(mappedDotted[1]);
+  }
+  const mappedHex = lower.match(/(?:^|:)ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+  if (mappedHex && mappedHex[1] && mappedHex[2]) {
+    const hi = parseInt(mappedHex[1], 16);
+    const lo = parseInt(mappedHex[2], 16);
+    return isPrivateIpv4(`${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`);
   }
   return false;
 }
@@ -57,23 +71,24 @@ export async function validateProbeUrl(
   }
 
   const host = parsed.hostname.toLowerCase();
+  const bareHost = host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
   if (
-    host === "localhost" ||
-    host.endsWith(".localhost") ||
-    host.endsWith(".local") ||
-    host.endsWith(".internal")
+    bareHost === "localhost" ||
+    bareHost.endsWith(".localhost") ||
+    bareHost.endsWith(".local") ||
+    bareHost.endsWith(".internal")
   ) {
     return { ok: false, reason: "Internal or localhost probe URLs are blocked for security" };
   }
 
-  if (net.isIP(host)) {
-    return isBlockedIp(host)
+  if (net.isIP(bareHost)) {
+    return isBlockedIp(bareHost)
       ? { ok: false, reason: "Private, loopback, or metadata IP addresses are blocked" }
       : { ok: true };
   }
 
   try {
-    const records = await dns.lookup(host, { all: true, verbatim: true });
+    const records = await dns.lookup(bareHost, { all: true, verbatim: true });
     if (records.length === 0) {
       return { ok: false, reason: "Hostname did not resolve" };
     }

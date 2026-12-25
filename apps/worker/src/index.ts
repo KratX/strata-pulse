@@ -195,19 +195,26 @@ app.post("/api/auth/signup", async (c) => {
     .returning({ id: users.id, email: users.email });
   if (!createdUser) return c.json({ error: "signup_failed" }, 500);
 
-  const [ws] = await db
-    .insert(workspaces)
-    .values({ name: parsed.data.workspaceName.trim(), slug, isDemo: false })
-    .returning();
-  if (!ws) return c.json({ error: "signup_failed" }, 500);
+  let ws: typeof workspaces.$inferSelect | undefined;
+  try {
+    [ws] = await db
+      .insert(workspaces)
+      .values({ name: parsed.data.workspaceName.trim(), slug, isDemo: false })
+      .returning();
+    if (!ws) throw new Error("workspace_insert_failed");
 
-  await Promise.all([
-    db.insert(workspaceMembers).values({ workspaceId: ws.id, userId: createdUser.id, role: "admin" }),
-    db.insert(dashboardPrefs).values({ userId: createdUser.id, workspaceId: ws.id, layoutJson: {}, defaultTimeRange: "15m" }),
-    db.insert(apiKeys).values({ workspaceId: ws.id, name: "Default Ingest Key", keyPrefix: starterKey.prefix, keyHash: starterKey.hash, createdBy: createdUser.id }),
-    db.insert(sessions).values({ userId: createdUser.id, workspaceId: ws.id, tokenHash: await sha256Hex(rawToken), csrfToken, isDemo: false, expiresAt }),
-    db.insert(auditEvents).values({ workspaceId: ws.id, actorType: "user", actorUserId: createdUser.id, action: "workspace.created", resourceType: "workspace", resourceId: ws.id, metadataJson: { plan: "free-forever" } }),
-  ]);
+    await Promise.all([
+      db.insert(workspaceMembers).values({ workspaceId: ws.id, userId: createdUser.id, role: "admin" }),
+      db.insert(dashboardPrefs).values({ userId: createdUser.id, workspaceId: ws.id, layoutJson: {}, defaultTimeRange: "15m" }),
+      db.insert(apiKeys).values({ workspaceId: ws.id, name: "Default Ingest Key", keyPrefix: starterKey.prefix, keyHash: starterKey.hash, createdBy: createdUser.id }),
+      db.insert(sessions).values({ userId: createdUser.id, workspaceId: ws.id, tokenHash: await sha256Hex(rawToken), csrfToken, isDemo: false, expiresAt }),
+      db.insert(auditEvents).values({ workspaceId: ws.id, actorType: "user", actorUserId: createdUser.id, action: "workspace.created", resourceType: "workspace", resourceId: ws.id, metadataJson: { source: "self-serve" } }),
+    ]);
+  } catch {
+    if (ws) await db.delete(workspaces).where(eq(workspaces.id, ws.id)).catch(() => {});
+    await db.delete(users).where(eq(users.id, createdUser.id)).catch(() => {});
+    return c.json({ error: "signup_failed", message: "Could not initialize workspace. Please try again." }, 500);
+  }
 
   setCookie(c, c.env.SESSION_COOKIE_NAME ?? "sp_session", rawToken, {
     httpOnly: true,
@@ -481,22 +488,27 @@ app.get("/api/services", async (c) => {
   const sess = await getSession(c);
   if (!sess) return c.json({ error: "unauthorized" }, 401);
   const db = createDb(c.env.DATABASE_URL);
-  const [svcRows, activeInc] = await Promise.all([
+  const [svcRows, activeInc, probeRows] = await Promise.all([
     db.select().from(services).where(eq(services.workspaceId, sess.user.workspaceId)),
     db.select().from(incidents).where(and(eq(incidents.workspaceId, sess.user.workspaceId), inArray(incidents.status, ["open", "acknowledged"]))),
+    db.select({ serviceId: probes.serviceId, enabled: probes.enabled }).from(probes).where(eq(probes.workspaceId, sess.user.workspaceId)),
   ]);
   return c.json({
-    services: svcRows.map((s) => ({
-      id: s.id,
-      name: s.name,
-      slug: s.slug,
-      environment: s.environment,
-      tags: s.tags,
-      status: activeInc.some((i) => i.serviceId === s.id) ? "firing" : "healthy",
-      activeIncidents: activeInc.filter((i) => i.serviceId === s.id).length,
-      availability: null,
-      lastUpdatedAt: new Date().toISOString(),
-    })),
+    services: svcRows.map((s) => {
+      const incCount = activeInc.filter((i) => i.serviceId === s.id).length;
+      const hasEnabledProbe = probeRows.some((p) => p.serviceId === s.id && p.enabled);
+      return {
+        id: s.id,
+        name: s.name,
+        slug: s.slug,
+        environment: s.environment,
+        tags: s.tags,
+        status: incCount > 0 ? "firing" : hasEnabledProbe ? "healthy" : "no_data",
+        activeIncidents: incCount,
+        availability: null,
+        lastUpdatedAt: new Date().toISOString(),
+      };
+    }),
     activeFaults: [],
   });
 });
@@ -514,7 +526,7 @@ app.post("/api/services", async (c) => {
 
   const db = createDb(c.env.DATABASE_URL);
   const cnt = (await db.select({ value: count() }).from(services).where(eq(services.workspaceId, sess.user.workspaceId)))[0]?.value ?? 0;
-  if (cnt >= FREE_TIER_QUOTAS.maxServices) return c.json({ error: "quota_exceeded", message: "Free Forever limit reached." }, 409);
+  if (cnt >= FREE_TIER_QUOTAS.maxServices) return c.json({ error: "quota_exceeded", message: `Workspace limit reached (${FREE_TIER_QUOTAS.maxServices} services).` }, 409);
   const [created] = await db.insert(services).values({ ...parsed.data, workspaceId: sess.user.workspaceId }).returning();
   return c.json({ service: created }, 201);
 });
@@ -549,8 +561,35 @@ app.post("/api/probes", async (c) => {
   const ssrf = validateProbeUrlEdge(parsed.data.endpoint);
   if (!ssrf.ok) return c.json({ error: "invalid_probe_url", message: ssrf.reason }, 400);
   const db = createDb(c.env.DATABASE_URL);
+  const svc = (await db.select({ id: services.id }).from(services).where(and(eq(services.id, parsed.data.serviceId), eq(services.workspaceId, sess.user.workspaceId))).limit(1))[0];
+  if (!svc) return c.json({ error: "not_found", message: "Service not found in this workspace." }, 404);
+  const prbCnt = (await db.select({ value: count() }).from(probes).where(eq(probes.workspaceId, sess.user.workspaceId)))[0]?.value ?? 0;
+  if (prbCnt >= FREE_TIER_QUOTAS.maxProbes) return c.json({ error: "quota_exceeded", message: `Workspace limit reached (${FREE_TIER_QUOTAS.maxProbes} probes).` }, 409);
   const [created] = await db.insert(probes).values({ ...parsed.data, workspaceId: sess.user.workspaceId, intervalSeconds: 60 }).returning();
   return c.json({ probe: created }, 201);
+});
+
+app.patch("/api/probes/:id", async (c) => {
+  const sess = await getSession(c);
+  if (!sess) return c.json({ error: "unauthorized" }, 401);
+  if (ROLE_RANK[sess.user.role] < ROLE_RANK.admin || !checkCsrf(c, sess.user)) return c.json({ error: "forbidden" }, 403);
+  const parsed = z.object({
+    enabled: z.boolean().optional(),
+    endpoint: z.string().url().optional(),
+    timeoutMs: z.number().int().min(200).max(5000).optional(),
+  }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: "validation_error" }, 400);
+  if (parsed.data.endpoint) {
+    const ssrf = validateProbeUrlEdge(parsed.data.endpoint);
+    if (!ssrf.ok) return c.json({ error: "invalid_probe_url", message: ssrf.reason }, 400);
+  }
+  const db = createDb(c.env.DATABASE_URL);
+  const [updated] = await db
+    .update(probes)
+    .set(parsed.data)
+    .where(and(eq(probes.id, c.req.param("id")), eq(probes.workspaceId, sess.user.workspaceId)))
+    .returning();
+  return updated ? c.json({ probe: updated }) : c.json({ error: "not_found" }, 404);
 });
 
 app.delete("/api/probes/:id", async (c) => {
@@ -579,17 +618,32 @@ app.get("/api/metrics/latency", async (c) => {
     (arr[0]?.values ?? []).map(([t, s]) => ({ t, v: Number.isFinite(Number(s)) ? Number(Number(s).toFixed(3)) : null }));
 
   try {
-    const [p50, p95, p99] = await Promise.all([
+    const [p50, p95, p99, hist] = await Promise.all([
       grafanaPromRangeQuery(c.env, `histogram_quantile(0.50, sum by (le) (rate(http_server_request_duration_seconds_bucket${sel}[5m]))) * 1000`, startSec, endSec, stepSec),
       grafanaPromRangeQuery(c.env, `histogram_quantile(0.95, sum by (le) (rate(http_server_request_duration_seconds_bucket${sel}[5m]))) * 1000`, startSec, endSec, stepSec),
       grafanaPromRangeQuery(c.env, `histogram_quantile(0.99, sum by (le) (rate(http_server_request_duration_seconds_bucket${sel}[5m]))) * 1000`, startSec, endSec, stepSec),
+      grafanaPromQuery(c.env, `sum by (le) (increase(http_server_request_duration_seconds_bucket${sel}[${rangeSec}s]))`).catch(() => []),
     ]);
+    const cumByLe = new Map<string, number>();
+    for (const row of hist) {
+      const le = row.metric.le;
+      const val = Number(row.value?.[1]);
+      if (le !== undefined && Number.isFinite(val)) cumByLe.set(le, val);
+    }
+    let prev = 0;
+    const histogram = LATENCY_HISTOGRAM_BUCKETS_SEC.map((b) => {
+      const key = String(b);
+      const cum = cumByLe.get(key) ?? prev;
+      const delta = Math.max(0, Math.round(cum - prev));
+      prev = Math.max(prev, cum);
+      return { label: b < 1 ? `${Math.round(b * 1000)}ms` : `${b}s`, le: key, count: delta };
+    });
     return c.json({
       status: p50.length === 0 ? "no_data" : "ok",
       range,
       stepSeconds: stepSec,
       series: { p50: mapVals(p50), p95: mapVals(p95), p99: mapVals(p99) },
-      histogram: LATENCY_HISTOGRAM_BUCKETS_SEC.map((b) => ({ label: b < 1 ? `${Math.round(b * 1000)}ms` : `${b}s`, le: String(b), count: 0 })),
+      histogram,
       fetchedAt: new Date().toISOString(),
     });
   } catch {
@@ -627,8 +681,18 @@ app.get("/api/metrics/throughput", async (c) => {
 app.get("/api/logs", async (c) => {
   const sess = await getSession(c);
   if (!sess) return c.json({ error: "unauthorized" }, 401);
-  const endNs = (BigInt(Date.now()) * 1_000_000n).toString();
-  const startNs = (BigInt(Date.now() - 15 * 60 * 1000) * 1_000_000n).toString();
+  const range = TimeRangeSchema.catch("15m").parse(c.req.query("range"));
+  const rangeMs = TIME_RANGE_SECONDS[range] * 1000;
+  const rawFrom = c.req.query("from");
+  const rawTo = c.req.query("to");
+  const parsedToMs = rawTo ? Date.parse(rawTo) : Date.now();
+  const parsedFromMs = rawFrom ? Date.parse(rawFrom) : parsedToMs - rangeMs;
+  const toMs = Number.isFinite(parsedToMs) ? parsedToMs : Date.now();
+  const fromMs = Number.isFinite(parsedFromMs) && parsedFromMs < toMs ? parsedFromMs : toMs - rangeMs;
+  const rawLimit = Number(c.req.query("limit") ?? 100);
+  const limit = Number.isFinite(rawLimit) ? Math.min(500, Math.max(1, Math.floor(rawLimit))) : 100;
+  const endNs = (BigInt(Math.floor(toMs)) * 1_000_000n).toString();
+  const startNs = (BigInt(Math.floor(fromMs)) * 1_000_000n).toString();
   const logql = logqlForTenant({
     workspaceSlug: sess.user.workspaceSlug,
     environment: EnvironmentSchema.catch("prod").parse(c.req.query("env")),
@@ -638,7 +702,7 @@ app.get("/api/logs", async (c) => {
     search: c.req.query("q") || undefined,
   });
   try {
-    const logs = await grafanaLokiQuery(c.env, logql, startNs, endNs, Number(c.req.query("limit") ?? 100));
+    const logs = await grafanaLokiQuery(c.env, logql, startNs, endNs, limit);
     return c.json({ status: logs.length === 0 ? "no_data" : "ok", logs, nextCursor: null, fetchedAt: new Date().toISOString() });
   } catch {
     return c.json({ status: "unavailable", logs: [], nextCursor: null }, 503);
@@ -671,6 +735,21 @@ app.get("/api/workspace", async (c) => {
   });
 });
 
+app.patch("/api/workspace", async (c) => {
+  const sess = await getSession(c);
+  if (!sess) return c.json({ error: "unauthorized" }, 401);
+  if (ROLE_RANK[sess.user.role] < ROLE_RANK.admin || !checkCsrf(c, sess.user)) return c.json({ error: "forbidden" }, 403);
+  const parsed = z.object({ name: z.string().trim().min(2).max(60) }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: "validation_error", message: "Workspace name must be 2–60 characters." }, 400);
+  const db = createDb(c.env.DATABASE_URL);
+  const [updated] = await db
+    .update(workspaces)
+    .set({ name: parsed.data.name })
+    .where(eq(workspaces.id, sess.user.workspaceId))
+    .returning();
+  return updated ? c.json({ workspace: updated }) : c.json({ error: "not_found" }, 404);
+});
+
 app.get("/api/api-keys", async (c) => {
   const sess = await getSession(c);
   if (!sess) return c.json({ error: "unauthorized" }, 401);
@@ -692,6 +771,8 @@ app.post("/api/api-keys", async (c) => {
   if (!parsed.success) return c.json({ error: "validation_error" }, 400);
   const gen = await generateApiKeyWeb();
   const db = createDb(c.env.DATABASE_URL);
+  const keyCnt = (await db.select({ value: count() }).from(apiKeys).where(and(eq(apiKeys.workspaceId, sess.user.workspaceId), isNull(apiKeys.revokedAt))))[0]?.value ?? 0;
+  if (keyCnt >= FREE_TIER_QUOTAS.maxApiKeys) return c.json({ error: "quota_exceeded", message: `Workspace limit reached (${FREE_TIER_QUOTAS.maxApiKeys} active API keys).` }, 409);
   const [created] = await db.insert(apiKeys).values({ workspaceId: sess.user.workspaceId, name: parsed.data.name, keyPrefix: gen.prefix, keyHash: gen.hash, createdBy: sess.user.id }).returning({ id: apiKeys.id, name: apiKeys.name, keyPrefix: apiKeys.keyPrefix, createdAt: apiKeys.createdAt });
   return c.json({ apiKey: created, plaintextKey: gen.plaintext }, 201);
 });
@@ -729,21 +810,59 @@ app.post("/api/alert-rules", async (c) => {
   }).safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json({ error: "validation_error" }, 400);
   const db = createDb(c.env.DATABASE_URL);
+  const svc = (await db.select({ id: services.id }).from(services).where(and(eq(services.id, parsed.data.serviceId), eq(services.workspaceId, sess.user.workspaceId))).limit(1))[0];
+  if (!svc) return c.json({ error: "not_found", message: "Service not found in this workspace." }, 404);
+  const ruleCnt = (await db.select({ value: count() }).from(alertRules).where(eq(alertRules.workspaceId, sess.user.workspaceId)))[0]?.value ?? 0;
+  if (ruleCnt >= FREE_TIER_QUOTAS.maxAlertRules) return c.json({ error: "quota_exceeded", message: `Workspace limit reached (${FREE_TIER_QUOTAS.maxAlertRules} alert rules).` }, 409);
   const [created] = await db.insert(alertRules).values({ ...parsed.data, aggregation: "avg_over_time", workspaceId: sess.user.workspaceId }).returning();
   return c.json({ rule: created }, 201);
+});
+
+app.patch("/api/alert-rules/:id", async (c) => {
+  const sess = await getSession(c);
+  if (!sess) return c.json({ error: "unauthorized" }, 401);
+  if (ROLE_RANK[sess.user.role] < ROLE_RANK.admin || !checkCsrf(c, sess.user)) return c.json({ error: "forbidden" }, 403);
+  const parsed = z.object({
+    enabled: z.boolean().optional(),
+    name: z.string().min(3).max(120).optional(),
+    threshold: z.number().finite().optional(),
+    severity: AlertSeveritySchema.optional(),
+  }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: "validation_error" }, 400);
+  const db = createDb(c.env.DATABASE_URL);
+  const [updated] = await db
+    .update(alertRules)
+    .set(parsed.data)
+    .where(and(eq(alertRules.id, c.req.param("id")), eq(alertRules.workspaceId, sess.user.workspaceId)))
+    .returning();
+  return updated ? c.json({ rule: updated }) : c.json({ error: "not_found" }, 404);
+});
+
+app.delete("/api/alert-rules/:id", async (c) => {
+  const sess = await getSession(c);
+  if (!sess) return c.json({ error: "unauthorized" }, 401);
+  if (ROLE_RANK[sess.user.role] < ROLE_RANK.admin || !checkCsrf(c, sess.user)) return c.json({ error: "forbidden" }, 403);
+  const db = createDb(c.env.DATABASE_URL);
+  const [del] = await db
+    .delete(alertRules)
+    .where(and(eq(alertRules.id, c.req.param("id")), eq(alertRules.workspaceId, sess.user.workspaceId)))
+    .returning();
+  return del ? c.json({ ok: true }) : c.json({ error: "not_found" }, 404);
 });
 
 app.get("/api/incidents", async (c) => {
   const sess = await getSession(c);
   if (!sess) return c.json({ error: "unauthorized" }, 401);
   const status = IncidentStatusSchema.optional().catch(undefined).parse(c.req.query("status"));
+  const rawLimit = Number(c.req.query("limit") ?? 50);
+  const limit = Number.isFinite(rawLimit) ? Math.min(100, Math.max(1, Math.floor(rawLimit))) : 50;
   const db = createDb(c.env.DATABASE_URL);
   const rows = await db
     .select()
     .from(incidents)
     .where(status ? and(eq(incidents.workspaceId, sess.user.workspaceId), eq(incidents.status, status)) : eq(incidents.workspaceId, sess.user.workspaceId))
     .orderBy(desc(incidents.startedAt))
-    .limit(50);
+    .limit(limit);
   return c.json({ incidents: rows });
 });
 
@@ -786,16 +905,55 @@ app.post("/api/members", async (c) => {
     [target] = await db.insert(users).values({ email, passwordHash: await hashPasswordWeb(parsed.data.password) }).returning();
   }
   if (!target) return c.json({ error: "failed" }, 500);
+  const existingMem = (await db.select({ userId: workspaceMembers.userId }).from(workspaceMembers).where(and(eq(workspaceMembers.workspaceId, sess.user.workspaceId), eq(workspaceMembers.userId, target.id))).limit(1))[0];
+  if (!existingMem) {
+    const memCnt = (await db.select({ value: count() }).from(workspaceMembers).where(eq(workspaceMembers.workspaceId, sess.user.workspaceId)))[0]?.value ?? 0;
+    if (memCnt >= FREE_TIER_QUOTAS.maxMembers) return c.json({ error: "quota_exceeded", message: `Workspace limit reached (${FREE_TIER_QUOTAS.maxMembers} members).` }, 409);
+  }
   await db.insert(workspaceMembers).values({ workspaceId: sess.user.workspaceId, userId: target.id, role: parsed.data.role }).onConflictDoUpdate({ target: [workspaceMembers.workspaceId, workspaceMembers.userId], set: { role: parsed.data.role } });
   return c.json({ member: { userId: target.id, email: target.email, role: parsed.data.role } }, 201);
+});
+
+app.delete("/api/members/:userId", async (c) => {
+  const sess = await getSession(c);
+  if (!sess) return c.json({ error: "unauthorized" }, 401);
+  if (ROLE_RANK[sess.user.role] < ROLE_RANK.admin || !checkCsrf(c, sess.user)) return c.json({ error: "forbidden" }, 403);
+  const targetUserId = c.req.param("userId");
+  if (targetUserId === sess.user.id) {
+    return c.json({ error: "cannot_remove_self", message: "You cannot remove yourself from the workspace." }, 400);
+  }
+  const db = createDb(c.env.DATABASE_URL);
+  const [del] = await db
+    .delete(workspaceMembers)
+    .where(and(eq(workspaceMembers.workspaceId, sess.user.workspaceId), eq(workspaceMembers.userId, targetUserId)))
+    .returning();
+  return del ? c.json({ ok: true }) : c.json({ error: "not_found" }, 404);
 });
 
 app.get("/api/audit-events", async (c) => {
   const sess = await getSession(c);
   if (!sess) return c.json({ error: "unauthorized" }, 401);
   if (ROLE_RANK[sess.user.role] < ROLE_RANK.admin) return c.json({ error: "forbidden" }, 403);
+  const rawLimit = Number(c.req.query("limit") ?? 50);
+  const limit = Number.isFinite(rawLimit) ? Math.min(100, Math.max(1, Math.floor(rawLimit))) : 50;
   const db = createDb(c.env.DATABASE_URL);
-  return c.json({ events: await db.select().from(auditEvents).where(eq(auditEvents.workspaceId, sess.user.workspaceId)).orderBy(desc(auditEvents.createdAt)).limit(50) });
+  return c.json({ events: await db.select().from(auditEvents).where(eq(auditEvents.workspaceId, sess.user.workspaceId)).orderBy(desc(auditEvents.createdAt)).limit(limit) });
+});
+
+app.post("/api/demo/fault", async (c) => {
+  const sess = await getSession(c);
+  if (!sess) return c.json({ error: "unauthorized" }, 401);
+  if (!checkCsrf(c, sess.user)) return c.json({ error: "invalid_csrf" }, 403);
+  if (!isTrue(c.env.DEMO_FAULT_ENABLED, false)) {
+    return c.json(
+      {
+        error: "demo_fault_disabled",
+        message: "Fault injection is only available on the local Docker simulator stack (disabled on hosted Worker).",
+      },
+      501
+    );
+  }
+  return c.json({ ok: false, message: "No simulator attached to Worker." }, 501);
 });
 
 app.get("/api/pipeline/health", async (c) => {

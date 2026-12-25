@@ -99,6 +99,9 @@ export default function ServicesPage() {
     if (res.ok) {
       setNotice("Service deleted.");
       await load();
+    } else {
+      const body = (await res.json().catch(() => ({}))) as { message?: string };
+      setNotice(body.message ?? `Failed to delete service (HTTP ${res.status}).`);
     }
   }
 
@@ -132,16 +135,27 @@ export default function ServicesPage() {
       headers: { "Content-Type": "application/json", "X-CSRF-Token": user.csrfToken },
       body: JSON.stringify({ enabled: !p.enabled }),
     });
-    if (res.ok) await load();
+    if (res.ok) {
+      await load();
+    } else {
+      const body = (await res.json().catch(() => ({}))) as { message?: string };
+      setNotice(body.message ?? `Failed to update probe (HTTP ${res.status}).`);
+    }
   }
 
   async function deleteProbe(id: string) {
+    setNotice(null);
     const res = await fetch(`/api/probes/${id}`, {
       method: "DELETE",
       credentials: "include",
       headers: { "X-CSRF-Token": user.csrfToken },
     });
-    if (res.ok) await load();
+    if (res.ok) {
+      await load();
+    } else {
+      const body = (await res.json().catch(() => ({}))) as { message?: string };
+      setNotice(body.message ?? `Failed to delete probe (HTTP ${res.status}).`);
+    }
   }
 
   const serviceNameById = new Map(services.map((s) => [s.id, s.name]));

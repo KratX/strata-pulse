@@ -117,31 +117,49 @@ export default function AlertsPage() {
   }
 
   async function toggleRule(r: AlertRuleRow) {
-    await fetch(`/api/alert-rules/${r.id}`, {
+    setNotice(null);
+    const res = await fetch(`/api/alert-rules/${r.id}`, {
       method: "PATCH",
       credentials: "include",
       headers: { "Content-Type": "application/json", "X-CSRF-Token": user.csrfToken },
       body: JSON.stringify({ enabled: !r.enabled }),
     });
-    await load();
+    if (res.ok) {
+      await load();
+    } else {
+      const body = (await res.json().catch(() => ({}))) as { message?: string };
+      setNotice(body.message ?? `Failed to update rule (HTTP ${res.status}).`);
+    }
   }
 
   async function deleteRule(id: string) {
-    await fetch(`/api/alert-rules/${id}`, {
+    setNotice(null);
+    const res = await fetch(`/api/alert-rules/${id}`, {
       method: "DELETE",
       credentials: "include",
       headers: { "X-CSRF-Token": user.csrfToken },
     });
-    await load();
+    if (res.ok) {
+      await load();
+    } else {
+      const body = (await res.json().catch(() => ({}))) as { message?: string };
+      setNotice(body.message ?? `Failed to delete rule (HTTP ${res.status}).`);
+    }
   }
 
   async function ackIncident(id: string) {
+    setNotice(null);
     const res = await fetch(`/api/incidents/${id}/acknowledge`, {
       method: "POST",
       credentials: "include",
       headers: { "X-CSRF-Token": user.csrfToken },
     });
-    if (res.ok) await load();
+    if (res.ok) {
+      await load();
+    } else {
+      const body = (await res.json().catch(() => ({}))) as { message?: string };
+      setNotice(body.message ?? `Failed to acknowledge incident (HTTP ${res.status}).`);
+    }
   }
 
   return (

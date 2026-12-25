@@ -147,6 +147,9 @@ export default function SettingsPage() {
       setNotice("Workspace updated.");
       await refreshUser();
       await load();
+    } else {
+      const body = (await res.json().catch(() => ({}))) as { message?: string };
+      setNotice(body.message ?? `Failed to rename workspace (HTTP ${res.status}).`);
     }
   }
 
@@ -174,12 +177,18 @@ export default function SettingsPage() {
   }
 
   async function revokeKey(id: string) {
-    await fetch(`/api/api-keys/${id}`, {
+    setNotice(null);
+    const res = await fetch(`/api/api-keys/${id}`, {
       method: "DELETE",
       credentials: "include",
       headers: { "X-CSRF-Token": user.csrfToken },
     });
-    await load();
+    if (res.ok) {
+      await load();
+    } else {
+      const body = (await res.json().catch(() => ({}))) as { message?: string };
+      setNotice(body.message ?? `Failed to revoke API key (HTTP ${res.status}).`);
+    }
   }
 
   async function addMember(e: React.FormEvent) {
@@ -207,12 +216,18 @@ export default function SettingsPage() {
   }
 
   async function removeMember(userId: string) {
-    await fetch(`/api/members/${userId}`, {
+    setNotice(null);
+    const res = await fetch(`/api/members/${userId}`, {
       method: "DELETE",
       credentials: "include",
       headers: { "X-CSRF-Token": user.csrfToken },
     });
-    await load();
+    if (res.ok) {
+      await load();
+    } else {
+      const body = (await res.json().catch(() => ({}))) as { message?: string };
+      setNotice(body.message ?? `Failed to remove member (HTTP ${res.status}).`);
+    }
   }
 
   async function sendSampleEvent() {

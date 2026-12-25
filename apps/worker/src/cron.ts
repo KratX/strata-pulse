@@ -150,7 +150,11 @@ export async function runScheduledChecks(env: WorkerEnv): Promise<void> {
         ? `min(avg_over_time(probe_success${sel}[${win}]))`
         : rule.metric === "error_rate"
           ? `sum(rate(http_server_requests_total${selector({ workspace_id: workspaceSlug, service: serviceSlug, environment, status_class: "5xx" })}[1m])) / clamp_min(sum(rate(http_server_requests_total${sel}[1m])), 0.001)`
-          : `sum(rate(http_server_requests_total${sel}[1m]))`;
+          : rule.metric === "p95_latency_ms"
+            ? `histogram_quantile(0.95, sum by (le) (rate(http_server_request_duration_seconds_bucket${sel}[${win}]))) * 1000`
+            : rule.metric === "p99_latency_ms"
+              ? `histogram_quantile(0.99, sum by (le) (rate(http_server_request_duration_seconds_bucket${sel}[${win}]))) * 1000`
+              : `sum(rate(http_server_requests_total${sel}[1m]))`;
 
     let observed: number | null = null;
     let queryFailed = false;
@@ -188,10 +192,21 @@ export async function runScheduledChecks(env: WorkerEnv): Promise<void> {
       if (shouldFire) {
         await db
           .update(alertRules)
-          .set({ state: "firing", healthySince: null, lastEvalStatus: "ok", lastEvaluatedAt: now })
+          .set({ state: "firing", pendingSince: null, healthySince: null, lastEvalStatus: "ok", lastEvaluatedAt: now })
           .where(eq(alertRules.id, rule.id));
 
-        if (rule.state !== "firing" && rule.state !== "resolving") {
+        if (rule.state === "firing" || rule.state === "resolving") {
+          await db
+            .update(incidents)
+            .set({ lastSeenAt: now })
+            .where(
+              and(
+                eq(incidents.workspaceId, rule.workspaceId),
+                eq(incidents.dedupKey, dedupKey),
+                inArray(incidents.status, ["open", "acknowledged"])
+              )
+            );
+        } else {
           const [created] = await db
             .insert(incidents)
             .values({

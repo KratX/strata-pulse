@@ -98,6 +98,7 @@ export function DashboardClient() {
 
   const lastCursorNsRef = useRef<string | null>(null);
   const seenEventIdsRef = useRef<Set<string>>(new Set());
+  const urlInitializedRef = useRef(false);
 
   // Initialize filters from URL once
   useEffect(() => {
@@ -110,16 +111,24 @@ export function DashboardClient() {
     if (reg && (REGIONS as readonly string[]).includes(reg)) setRegion(reg as Region);
     const svc = sp.get("service");
     if (svc) setServiceSlug(svc);
+    urlInitializedRef.current = true;
   }, []);
 
-  // Sync filters back to URL
+  // Sync filters back to URL only after reading initial query string
   useEffect(() => {
+    if (!urlInitializedRef.current) return;
     const sp = new URLSearchParams();
     sp.set("env", environment);
     sp.set("range", range);
     if (region) sp.set("region", region);
     if (serviceSlug) sp.set("service", serviceSlug);
     window.history.replaceState(null, "", `?${sp.toString()}`);
+  }, [environment, range, region, serviceSlug]);
+
+  // Reset log cursor whenever active query scope changes
+  useEffect(() => {
+    lastCursorNsRef.current = null;
+    seenEventIdsRef.current.clear();
   }, [environment, range, region, serviceSlug]);
 
   // Space toggles live/pause when not typing in an input
@@ -226,9 +235,22 @@ export function DashboardClient() {
     }
   }, [user, environment, range, region, serviceSlug]);
 
+  const fetchPipelineHealth = useCallback(async () => {
+    if (!user) return;
+    try {
+      const res = await fetch("/api/pipeline/health", { credentials: "include" });
+      if (res.ok) {
+        setPipelineHealth((await res.json()) as PipelineHealth);
+      }
+    } catch {
+      // Keep existing health snapshot if transient error occurs
+    }
+  }, [user]);
+
   useEffect(() => {
     void fetchSnapshots();
-  }, [fetchSnapshots]);
+    void fetchPipelineHealth();
+  }, [fetchSnapshots, fetchPipelineHealth]);
 
   // Single multiplexed SSE connection with exponential backoff (1s -> 2s -> 4s -> 15s cap)
   useEffect(() => {
@@ -522,7 +544,10 @@ export function DashboardClient() {
 
           <button
             type="button"
-            onClick={() => setPipelineOpen(true)}
+            onClick={() => {
+              setPipelineOpen(true);
+              void fetchPipelineHealth();
+            }}
             className="rounded-md border border-[var(--hairline-strong)] bg-[var(--surface-raised)] px-3 py-1.5 text-xs font-medium text-[var(--ink)] hover:bg-white/5"
           >
             {pipelineHealth?.status === "degraded" ? "Pipeline degraded" : "Pipeline health"}

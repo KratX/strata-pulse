@@ -88,7 +88,11 @@ export async function grafanaLokiQuery(
       });
     }
   }
-  entries.sort((a, b) => (BigInt(b.ts_ns) > BigInt(a.ts_ns) ? 1 : -1));
+  entries.sort((a, b) => {
+    const ta = BigInt(a.ts_ns);
+    const tb = BigInt(b.ts_ns);
+    return tb > ta ? 1 : tb < ta ? -1 : 0;
+  });
   return entries.slice(0, limit);
 }
 
