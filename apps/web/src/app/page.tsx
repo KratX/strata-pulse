@@ -3,6 +3,7 @@ import { FREE_TIER_QUOTAS } from "@stratapulse/contracts";
 import { SiteNav } from "@/components/SiteNav";
 import { SiteFooter } from "@/components/SiteFooter";
 import { HeroPreviewCanvas } from "@/components/HeroPreviewCanvas";
+import { Reveal } from "@/components/Reveal";
 import {
   IncidentTimeline,
   LandingIngestSnippet,
@@ -43,36 +44,41 @@ export default function LandingPage() {
       <main className="mx-auto max-w-6xl px-6">
         {/* 2. PROBLEM — Matched input & redacted output */}
         <section id="redaction" className="py-24 md:py-32">
-          <div className="mb-10 max-w-2xl">
-            <h2 className="ts-title text-3xl text-[var(--ink)] sm:text-4xl">
-              Secrets stay out of your logs.
-            </h2>
-            <p className="mt-3 text-[16px] leading-relaxed text-[var(--ink-muted)]">
-              Incoming log lines often carry session tokens or passwords by mistake. StrataPulse
-              replaces those fields before writing anything to Loki, whether data arrives through
-              the OpenTelemetry Collector or the serverless ingest endpoint.
-            </p>
-          </div>
-          <RedactionComparison />
+          <Reveal>
+            <div className="mb-10 max-w-2xl">
+              <h2 className="ts-title text-3xl text-[var(--ink)] sm:text-4xl">
+                Secrets stay out of your logs.
+              </h2>
+              <p className="mt-3 text-[16px] leading-relaxed text-[var(--ink-muted)]">
+                Incoming log lines often carry session tokens or passwords by mistake. StrataPulse
+                replaces those fields before writing anything to Loki, whether data arrives through
+                the OpenTelemetry Collector or the serverless ingest endpoint.
+              </p>
+            </div>
+            <RedactionComparison />
+          </Reveal>
         </section>
 
         {/* 3. FIRST EDIT — Interactive labeled probe timeout sandbox */}
         <section className="border-t border-[var(--hairline)] py-24 md:py-32">
-          <div className="mb-10 max-w-2xl">
-            <h2 className="ts-title text-3xl text-[var(--ink)] sm:text-4xl">
-              Test probe timeouts before an alert fires.
-            </h2>
-            <p className="mt-3 text-[16px] leading-relaxed text-[var(--ink-muted)]">
-              A 200 ms timeout cuts off a normal HTTPS handshake. Adjust the sample limit below to
-              see when a check passes and when it aborts.
-            </p>
-          </div>
-          <ProbeTimeoutSandbox />
+          <Reveal>
+            <div className="mb-10 max-w-2xl">
+              <h2 className="ts-title text-3xl text-[var(--ink)] sm:text-4xl">
+                Test probe timeouts before an alert fires.
+              </h2>
+              <p className="mt-3 text-[16px] leading-relaxed text-[var(--ink-muted)]">
+                A 200 ms timeout cuts off a normal HTTPS handshake. Adjust the sample limit below to
+                see when a check passes and when it aborts.
+              </p>
+            </div>
+            <ProbeTimeoutSandbox />
+          </Reveal>
         </section>
 
         {/* 4. PRECISION — Measured benchmark improvement */}
         <section className="border-t border-[var(--hairline)] py-24 md:py-32">
-          <div className="grid gap-12 lg:grid-cols-12 lg:items-end">
+          <Reveal>
+            <div className="grid gap-12 lg:grid-cols-12 lg:items-end">
             <div className="lg:col-span-5">
               <h2 className="ts-title text-3xl text-[var(--ink)] sm:text-4xl">
                 One cache cut log query latency by 35×.
@@ -115,95 +121,104 @@ export default function LandingPage() {
               </dl>
             </div>
           </div>
+          </Reveal>
         </section>
 
         {/* 5. COVERAGE — Interactive incident sequence */}
         <section id="timeline" className="border-t border-[var(--hairline)] py-24 md:py-32">
-          <div className="mb-10 max-w-2xl">
-            <h2 className="ts-title text-3xl text-[var(--ink)] sm:text-4xl">
-              Follow a probe failure from timeout to recovery.
-            </h2>
-            <p className="mt-3 text-[16px] leading-relaxed text-[var(--ink-muted)]">
-              Step through the five stages from our local fault test (`eu-central`, 1500 ms probe
-              timeout, fast 30-second availability rule).
-            </p>
-          </div>
-          <IncidentTimeline />
+          <Reveal>
+            <div className="mb-10 max-w-2xl">
+              <h2 className="ts-title text-3xl text-[var(--ink)] sm:text-4xl">
+                Follow a probe failure from timeout to recovery.
+              </h2>
+              <p className="mt-3 text-[16px] leading-relaxed text-[var(--ink-muted)]">
+                Step through the five stages from our local fault test (`eu-central`, 1500 ms probe
+                timeout, fast 30-second availability rule).
+              </p>
+            </div>
+            <IncidentTimeline />
+          </Reveal>
         </section>
 
         {/* 6. EDGE CASE — Outage & degraded mode behavior */}
         <section className="border-t border-[var(--hairline)] py-24 md:py-32">
-          <div className="mb-10 max-w-2xl">
-            <h2 className="ts-title text-3xl text-[var(--ink)] sm:text-4xl">
-              When a store goes down, alerts stay honest.
-            </h2>
-            <p className="mt-3 text-[16px] leading-relaxed text-[var(--ink-muted)]">
-              Missing telemetry never turns green. Each failure mode isolates the affected panel.
-            </p>
-          </div>
+          <Reveal>
+            <div className="mb-10 max-w-2xl">
+              <h2 className="ts-title text-3xl text-[var(--ink)] sm:text-4xl">
+                When a store goes down, alerts stay honest.
+              </h2>
+              <p className="mt-3 text-[16px] leading-relaxed text-[var(--ink-muted)]">
+                Missing telemetry never turns green. Each failure mode isolates the affected panel.
+              </p>
+            </div>
 
-          <div className="divide-y divide-[var(--hairline)] border-y border-[var(--hairline)]">
-            <div className="grid gap-2 py-5 md:grid-cols-12 md:items-baseline">
-              <p className="font-medium text-[var(--ink)] md:col-span-4">Prometheus unavailable</p>
-              <p className="text-sm text-[var(--ink-muted)] md:col-span-8">
-                Alert rules freeze in place instead of closing open incidents. Logs keep streaming
-                and Pipeline Health reports the outage.
-              </p>
+            <div className="divide-y divide-[var(--hairline)] border-y border-[var(--hairline)]">
+              <div className="grid gap-2 py-5 md:grid-cols-12 md:items-baseline">
+                <p className="font-medium text-[var(--ink)] md:col-span-4">Prometheus unavailable</p>
+                <p className="text-sm text-[var(--ink-muted)] md:col-span-8">
+                  Alert rules freeze in place instead of closing open incidents. Logs keep streaming
+                  and Pipeline Health reports the outage.
+                </p>
+              </div>
+              <div className="grid gap-2 py-5 md:grid-cols-12 md:items-baseline">
+                <p className="font-medium text-[var(--ink)] md:col-span-4">Loki unavailable</p>
+                <p className="text-sm text-[var(--ink-muted)] md:col-span-8">
+                  The log explorer shows a clear unavailable message while metrics, probes, and
+                  incidents continue unaffected.
+                </p>
+              </div>
+              <div className="grid gap-2 py-5 md:grid-cols-12 md:items-baseline">
+                <p className="font-medium text-[var(--ink)] md:col-span-4">Slow browser tab</p>
+                <p className="text-sm text-[var(--ink-muted)] md:col-span-8">
+                  The backend caps each SSE client buffer at 500 lines, drops the oldest entries, and
+                  displays the exact count dropped.
+                </p>
+              </div>
             </div>
-            <div className="grid gap-2 py-5 md:grid-cols-12 md:items-baseline">
-              <p className="font-medium text-[var(--ink)] md:col-span-4">Loki unavailable</p>
-              <p className="text-sm text-[var(--ink-muted)] md:col-span-8">
-                The log explorer shows a clear unavailable message while metrics, probes, and
-                incidents continue unaffected.
-              </p>
-            </div>
-            <div className="grid gap-2 py-5 md:grid-cols-12 md:items-baseline">
-              <p className="font-medium text-[var(--ink)] md:col-span-4">Slow browser tab</p>
-              <p className="text-sm text-[var(--ink-muted)] md:col-span-8">
-                The backend caps each SSE client buffer at 500 lines, drops the oldest entries, and
-                displays the exact count dropped.
-              </p>
-            </div>
-          </div>
+          </Reveal>
         </section>
 
         {/* 7. REAL INPUT — Working ingest snippet */}
         <section className="border-t border-[var(--hairline)] py-24 md:py-32">
-          <div className="mb-10 max-w-2xl">
-            <h2 className="ts-title text-3xl text-[var(--ink)] sm:text-4xl">
-              Send logs from any backend with one request.
-            </h2>
-            <p className="mt-3 text-[16px] leading-relaxed text-[var(--ink-muted)]">
-              Create a workspace to get a hashed ingest key. StrataPulse stamps your workspace ID
-              server-side so one tenant cannot write into another. Replace{" "}
-              <code className="text-[var(--ink)]">sp_live_YOUR_KEY</code> with your key.
-            </p>
-          </div>
-          <LandingIngestSnippet />
+          <Reveal>
+            <div className="mb-10 max-w-2xl">
+              <h2 className="ts-title text-3xl text-[var(--ink)] sm:text-4xl">
+                Send logs from any backend with one request.
+              </h2>
+              <p className="mt-3 text-[16px] leading-relaxed text-[var(--ink-muted)]">
+                Create a workspace to get a hashed ingest key. StrataPulse stamps your workspace ID
+                server-side so one tenant cannot write into another. Replace{" "}
+                <code className="text-[var(--ink)]">sp_live_YOUR_KEY</code> with your key.
+              </p>
+            </div>
+            <LandingIngestSnippet />
+          </Reveal>
         </section>
 
         {/* 8. OUTPUT — Free tier terms right beside the action */}
         <section className="border-t border-[var(--hairline)] py-24 md:py-32">
-          <div className="max-w-2xl">
-            <h2 className="ts-title text-4xl text-[var(--ink)] sm:text-5xl">
-              Start monitoring your site today.
-            </h2>
-            <p className="mt-5 text-[16px] leading-relaxed text-[var(--ink-muted)]">
-              Free plan: $0/month, no card required. Includes up to {FREE_TIER_QUOTAS.maxServices}{" "}
-              services, {FREE_TIER_QUOTAS.maxProbes} HTTP probes, {FREE_TIER_QUOTAS.maxAlertRules}{" "}
-              alert rules, {FREE_TIER_QUOTAS.maxApiKeys} API keys, and{" "}
-              {FREE_TIER_QUOTAS.maxMembers} members per workspace. Hosted retention is 14 days on
-              Grafana Cloud Free.
-            </p>
-            <div className="mt-8 flex flex-wrap gap-4">
-              <Link href="/signup" className="ts-button">
-                Create workspace
-              </Link>
-              <Link href="/docs" className="ts-button-secondary">
-                Read documentation
-              </Link>
+          <Reveal>
+            <div className="max-w-2xl">
+              <h2 className="ts-title text-4xl text-[var(--ink)] sm:text-5xl">
+                Start monitoring your site today.
+              </h2>
+              <p className="mt-5 text-[16px] leading-relaxed text-[var(--ink-muted)]">
+                Free plan: $0/month, no card required. Includes up to {FREE_TIER_QUOTAS.maxServices}{" "}
+                services, {FREE_TIER_QUOTAS.maxProbes} HTTP probes, {FREE_TIER_QUOTAS.maxAlertRules}{" "}
+                alert rules, {FREE_TIER_QUOTAS.maxApiKeys} API keys, and{" "}
+                {FREE_TIER_QUOTAS.maxMembers} members per workspace. Hosted retention is 14 days on
+                Grafana Cloud Free.
+              </p>
+              <div className="mt-8 flex flex-wrap gap-4">
+                <Link href="/signup" className="ts-button">
+                  Create workspace
+                </Link>
+                <Link href="/docs" className="ts-button-secondary">
+                  Read documentation
+                </Link>
+              </div>
             </div>
-          </div>
+          </Reveal>
         </section>
       </main>
 

@@ -18,6 +18,12 @@
   --err: #d86565;
   --spectrum-a: #0c121a;
   --spectrum-b: #162b3f;
+  --ease-out-expo: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-smooth: cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+html {
+  scroll-behavior: smooth;
 }
 
 body {
@@ -26,6 +32,88 @@ body {
   font-family: "Instrument Sans", system-ui, -apple-system, sans-serif;
   font-feature-settings: "tnum" on, "lnum" on;
   -webkit-font-smoothing: antialiased;
+}
+
+/* Smooth defaults for interactive controls across the whole app */
+a,
+button,
+input,
+select,
+textarea,
+tr {
+  transition-property: color, background-color, border-color, opacity, transform, box-shadow;
+  transition-duration: 180ms;
+  transition-timing-function: var(--ease-smooth);
+}
+
+@keyframes sp-page-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes sp-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes sp-backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes sp-drawer-in {
+  from {
+    opacity: 0.6;
+    transform: translateX(28px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.sp-page-enter {
+  animation: sp-page-enter 320ms var(--ease-out-expo) both;
+}
+
+.sp-fade-up {
+  animation: sp-fade-up 260ms var(--ease-out-expo) both;
+}
+
+.sp-backdrop-in {
+  animation: sp-backdrop-in 200ms var(--ease-smooth) both;
+}
+
+.sp-drawer-in {
+  animation: sp-drawer-in 280ms var(--ease-out-expo) both;
+}
+
+.sp-reveal {
+  opacity: 0;
+  transform: translateY(14px);
+  transition: opacity 520ms var(--ease-out-expo), transform 520ms var(--ease-out-expo);
+  will-change: opacity, transform;
+}
+
+.sp-reveal[data-visible="true"] {
+  opacity: 1;
+  transform: translateY(0);
 }
 
 .ts-title {
@@ -99,9 +187,19 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ts-button,
-  .ts-button-secondary {
-    transition: none;
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+  .sp-reveal {
+    opacity: 1;
+    transform: none;
   }
 }
 

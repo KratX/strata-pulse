@@ -46,7 +46,10 @@ function QuotaBar({ label, used, max }: { label: string; used: number; max: numb
         </span>
       </div>
       <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-800">
-        <div className="h-full bg-sky-500" style={{ width: `${pct}%` }} />
+        <div
+          className="h-full bg-sky-500 transition-[width] duration-500 ease-out"
+          style={{ width: `${pct}%` }}
+        />
       </div>
     </div>
   );

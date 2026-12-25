@@ -39,11 +39,11 @@ export function RedactionComparison() {
             {rawLines.map((line) => (
               <div
                 key={line.key}
-                className={
+                className={`-mx-2 rounded px-2 transition-colors duration-300 ${
                   highlightSecrets && line.secret
-                    ? "-mx-2 rounded bg-[rgba(216,101,101,0.14)] px-2 text-[#f0a5a5]"
-                    : ""
-                }
+                    ? "bg-[rgba(216,101,101,0.14)] text-[#f0a5a5]"
+                    : "bg-transparent"
+                }`}
               >
                 {line.text}
               </div>
@@ -60,11 +60,11 @@ export function RedactionComparison() {
             {storedLines.map((line) => (
               <div
                 key={line.key}
-                className={
+                className={`-mx-2 rounded px-2 transition-colors duration-300 ${
                   highlightSecrets && line.redacted
-                    ? "-mx-2 rounded bg-[rgba(70,168,122,0.14)] px-2 text-[#8fd4b2]"
-                    : ""
-                }
+                    ? "bg-[rgba(70,168,122,0.14)] text-[#8fd4b2]"
+                    : "bg-transparent"
+                }`}
               >
                 {line.text}
               </div>
@@ -123,7 +123,7 @@ export function ProbeTimeoutSandbox() {
           />
           {/* Timeout marker */}
           <div
-            className="absolute top-0 h-full w-0.5 bg-[var(--ink)]"
+            className="absolute top-0 h-full w-0.5 bg-[var(--ink)] transition-[left] duration-150 ease-out"
             style={{ left: `${Math.min(100, (timeoutMs / 4000) * 100)}%` }}
           />
         </div>
@@ -216,7 +216,10 @@ export function IncidentTimeline() {
         ))}
       </div>
 
-      <div className="rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-6 md:p-8">
+      <div
+        key={current.at}
+        className="sp-fade-up rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-6 md:p-8"
+      >
         <p className="font-mono text-sm text-[var(--accent-strong)]">{current.at}</p>
         <h3 className="mt-2 text-xl font-medium text-[var(--ink)]">{current.title}</h3>
         <p className="mt-2 max-w-2xl text-[15px] leading-relaxed text-[var(--ink-muted)]">
@@ -334,7 +337,10 @@ requests.post(
           {copied ? "Copied" : "Copy snippet"}
         </button>
       </div>
-      <pre className="overflow-x-auto p-5 font-mono text-[12.5px] leading-6 text-[#c7dae6]">
+      <pre
+        key={lang}
+        className="sp-fade-up overflow-x-auto p-5 font-mono text-[12.5px] leading-6 text-[#c7dae6]"
+      >
         {codeByLang[lang]}
       </pre>
     </div>

@@ -27,11 +27,11 @@ export function PipelineDrawer({ open, health, onClose }: PipelineDrawerProps) {
       role="dialog"
       aria-modal="true"
       aria-label="Pipeline Health"
-      className="fixed inset-0 z-50 flex justify-end bg-black/60"
+      className="sp-backdrop-in fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-[2px]"
       onClick={onClose}
     >
       <div
-        className="flex h-full w-full max-w-md flex-col gap-4 border-l border-slate-800 bg-slate-950 p-6 shadow-2xl"
+        className="sp-drawer-in flex h-full w-full max-w-md flex-col gap-4 border-l border-[var(--hairline-strong)] bg-[#090e15] p-6 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-slate-800 pb-4">

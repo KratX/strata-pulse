@@ -675,7 +675,7 @@ export function DashboardClient() {
       </section>
 
       {activeIncidents.length > 0 ? (
-        <section className="flex flex-col gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 p-3">
+        <section className="sp-fade-up flex flex-col gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 p-3">
           {activeIncidents.map((inc) => (
             <div key={inc.id} className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <button

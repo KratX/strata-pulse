@@ -43,7 +43,7 @@ export function LatencyHistogram({ buckets, onSelectBucket }: LatencyHistogramPr
             >
               <div className="flex h-12 w-full items-end">
                 <div
-                  className={`w-full rounded-t transition-colors ${
+                  className={`w-full rounded-t transition-[height,background-color] duration-300 ease-out ${
                     isTail
                       ? "bg-amber-400/70 group-hover:bg-amber-300"
                       : "bg-sky-500/70 group-hover:bg-sky-400"

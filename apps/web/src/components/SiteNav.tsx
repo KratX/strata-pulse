@@ -65,7 +65,7 @@ export function SiteNav({ overlay = false }: { overlay?: boolean }) {
       </div>
 
       {open ? (
-        <nav className="border-t border-[var(--hairline)] bg-[#0c121a] px-6 py-4 md:hidden">
+        <nav className="sp-fade-up border-t border-[var(--hairline)] bg-[#0c121a] px-6 py-4 md:hidden">
           <div className="flex flex-col gap-3 text-[15px] text-[var(--ink-muted)]">
             <Link href="/#redaction" onClick={() => setOpen(false)}>
               Redaction
