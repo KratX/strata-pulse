@@ -20,18 +20,21 @@ function MetricRow({ label, value, warn }: { label: string; value: string; warn?
 }
 
 export function PipelineDrawer({ open, health, onClose }: PipelineDrawerProps) {
-  if (!open) return null;
-
   return (
     <div
       role="dialog"
-      aria-modal="true"
+      aria-modal={open}
+      aria-hidden={!open}
       aria-label="Pipeline Health"
-      className="sp-backdrop-in fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-[2px]"
-      onClick={onClose}
+      data-open={open}
+      className="sp-drawer-root fixed inset-0 z-50 flex justify-end"
     >
       <div
-        className="sp-drawer-in flex h-full w-full max-w-md flex-col gap-4 border-l border-[var(--hairline-strong)] bg-[#090e15] p-6 shadow-2xl"
+        className="sp-drawer-backdrop absolute inset-0 bg-black/60 backdrop-blur-[2px]"
+        onClick={onClose}
+      />
+      <div
+        className="sp-drawer-sheet relative flex h-full w-full max-w-md flex-col gap-4 border-l border-[var(--hairline-strong)] bg-[#090e15] p-6 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-slate-800 pb-4">

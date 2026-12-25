@@ -173,7 +173,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </div>
           </div>
 
-          <div className="min-w-0 flex-1">{children}</div>
+          <div key={pathname} className="sp-panel-open min-w-0 flex-1">
+            {children}
+          </div>
         </div>
       </div>
     </SessionContext.Provider>

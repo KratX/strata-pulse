@@ -118,7 +118,10 @@ requests.post(
           {copied ? "Copied!" : "Copy snippet"}
         </button>
       </div>
-      <pre className="overflow-x-auto p-4 font-mono text-[11px] leading-relaxed text-sky-200">
+      <pre
+        key={tab}
+        className="sp-panel-open overflow-x-auto p-4 font-mono text-[11px] leading-relaxed text-sky-200"
+      >
         {snippets[tab]}
       </pre>
     </div>

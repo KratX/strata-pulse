@@ -218,7 +218,7 @@ export function IncidentTimeline() {
 
       <div
         key={current.at}
-        className="sp-fade-up rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-6 md:p-8"
+        className="sp-panel-open rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-6 md:p-8"
       >
         <p className="font-mono text-sm text-[var(--accent-strong)]">{current.at}</p>
         <h3 className="mt-2 text-xl font-medium text-[var(--ink)]">{current.title}</h3>
@@ -339,7 +339,7 @@ requests.post(
       </div>
       <pre
         key={lang}
-        className="sp-fade-up overflow-x-auto p-5 font-mono text-[12.5px] leading-6 text-[#c7dae6]"
+        className="sp-panel-open overflow-x-auto p-5 font-mono text-[12.5px] leading-6 text-[#c7dae6]"
       >
         {codeByLang[lang]}
       </pre>

@@ -219,41 +219,43 @@ export function LogExplorer({
         </div>
       )}
 
-      {selected ? (
+      <div
+        role="dialog"
+        aria-modal={Boolean(selected)}
+        aria-hidden={!selected}
+        aria-label="Structured log detail"
+        data-open={Boolean(selected)}
+        className="sp-drawer-root fixed inset-0 z-50 flex justify-end"
+      >
         <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Structured log detail"
-          className="sp-backdrop-in fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-[2px]"
+          className="sp-drawer-backdrop absolute inset-0 bg-black/60 backdrop-blur-[2px]"
           onClick={() => setSelected(null)}
+        />
+        <div
+          className="sp-drawer-sheet relative flex h-full w-full max-w-lg flex-col border-l border-[var(--hairline-strong)] bg-[#090e15] p-6 shadow-2xl"
+          onClick={(e) => e.stopPropagation()}
         >
-          <div
-            className="sp-drawer-in flex h-full w-full max-w-lg flex-col border-l border-[var(--hairline-strong)] bg-[#090e15] p-6 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between border-b border-slate-800 pb-4">
-              <div>
-                <h3 className="text-sm font-semibold text-white">Structured Log Detail</h3>
-                <p className="font-mono text-xs text-slate-400">{selected.event_id}</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSelected(null)}
-                className="rounded border border-slate-700 px-2.5 py-1 text-xs text-slate-300 hover:bg-slate-800"
-              >
-                Close (Esc)
-              </button>
+          <div className="flex items-center justify-between border-b border-slate-800 pb-4">
+            <div>
+              <h3 className="text-sm font-semibold text-white">Structured Log Detail</h3>
+              <p className="font-mono text-xs text-slate-400">{selected?.event_id ?? ""}</p>
             </div>
-            <pre className="mt-4 flex-1 overflow-auto rounded-lg border border-slate-800 bg-slate-900 p-4 font-mono text-xs text-emerald-200">
-              {JSON.stringify(selected, null, 2)}
-            </pre>
-            <p className="mt-3 text-[11px] text-slate-500">
-              Rendered safely as plain text. Sensitive headers/tokens are redacted by the OTel
-              Collector OTTL processor before storage.
-            </p>
+            <button
+              type="button"
+              onClick={() => setSelected(null)}
+              className="rounded border border-slate-700 px-2.5 py-1 text-xs text-slate-300 hover:bg-slate-800"
+            >
+              Close (Esc)
+            </button>
           </div>
+          <pre className="mt-4 flex-1 overflow-auto rounded-lg border border-slate-800 bg-slate-900 p-4 font-mono text-xs text-emerald-200">
+            {selected ? JSON.stringify(selected, null, 2) : ""}
+          </pre>
+          <p className="mt-3 text-[11px] text-slate-500">
+            Rendered safely as plain text. Sensitive headers/tokens are redacted before storage.
+          </p>
         </div>
-      ) : null}
+      </div>
     </section>
   );
 }

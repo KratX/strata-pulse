@@ -64,9 +64,12 @@ export function SiteNav({ overlay = false }: { overlay?: boolean }) {
         </button>
       </div>
 
-      {open ? (
-        <nav className="sp-fade-up border-t border-[var(--hairline)] bg-[#0c121a] px-6 py-4 md:hidden">
-          <div className="flex flex-col gap-3 text-[15px] text-[var(--ink-muted)]">
+      <div
+        className="sp-accordion border-t border-[var(--hairline)] bg-[#0c121a] md:hidden"
+        data-open={open}
+      >
+        <div>
+          <nav className="flex flex-col gap-3 px-6 py-4 text-[15px] text-[var(--ink-muted)]">
             <Link href="/#redaction" onClick={() => setOpen(false)}>
               Redaction
             </Link>
@@ -89,9 +92,9 @@ export function SiteNav({ overlay = false }: { overlay?: boolean }) {
             >
               Create workspace
             </Link>
-          </div>
-        </nav>
-      ) : null}
+          </nav>
+        </div>
+      </div>
     </header>
   );
 }

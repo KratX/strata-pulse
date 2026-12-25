@@ -141,7 +141,7 @@ export default function ServicesPage() {
       </div>
 
       {notice ? (
-        <div className="rounded-lg border border-sky-500/40 bg-sky-500/10 px-4 py-2 text-xs text-sky-200">
+        <div className="sp-fade-up rounded-lg border border-sky-500/40 bg-sky-500/10 px-4 py-2 text-xs text-sky-200">
           {notice}
         </div>
       ) : null}
