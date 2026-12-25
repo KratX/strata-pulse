@@ -1,0 +1,25 @@
+{
+  "name": "stratapulse",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@10.12.4",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev:api": "pnpm --filter @stratapulse/api dev",
+    "dev:web": "pnpm --filter @stratapulse/web dev",
+    "dev:simulator": "pnpm --filter @stratapulse/simulator dev",
+    "dev:prober": "pnpm --filter @stratapulse/prober dev",
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "test:unit": "tsx --test tests/unit/core.test.ts",
+    "test:integration": "tsx tests/integration/verify-stack.ts",
+    "db:migrate": "pnpm --filter @stratapulse/api db:migrate",
+    "db:seed": "pnpm --filter @stratapulse/api db:seed",
+    "compose:up": "docker compose -f infra/docker-compose.yml --env-file infra/.env up -d",
+    "compose:down": "docker compose -f infra/docker-compose.yml --env-file infra/.env down",
+    "compose:ps": "docker compose -f infra/docker-compose.yml --env-file infra/.env ps",
+    "compose:logs": "docker compose -f infra/docker-compose.yml --env-file infra/.env logs -f --tail=100"
+  }
+}

@@ -1,0 +1,850 @@
+import { Hono, type Context } from "hono";
+import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import { and, count, desc, eq, gt, inArray, isNull } from "drizzle-orm";
+import { z } from "zod";
+import {
+  AlertMetricSchema,
+  AlertOperatorSchema,
+  AlertSeveritySchema,
+  EnvironmentSchema,
+  FREE_TIER_QUOTAS,
+  IncidentStatusSchema,
+  LATENCY_HISTOGRAM_BUCKETS_SEC,
+  LoginRequestSchema,
+  RegionSchema,
+  SeveritySchema,
+  SignupRequestSchema,
+  TIME_RANGE_SECONDS,
+  TimeRangeSchema,
+  WorkspaceRoleSchema,
+  calculatePromqlStepSeconds,
+  type SessionUser,
+  type WorkspaceRole,
+} from "@stratapulse/contracts";
+import type { WorkerEnv } from "./env.js";
+import { isTrue } from "./env.js";
+import {
+  alertRules,
+  apiKeys,
+  auditEvents,
+  createDb,
+  dashboardPrefs,
+  incidents,
+  probes,
+  services,
+  sessions,
+  users,
+  workspaceMembers,
+  workspaces,
+} from "./db.js";
+import {
+  generateApiKeyWeb,
+  hashPasswordWeb,
+  randomToken,
+  sha256Hex,
+  timingSafeEqualStr,
+  verifyPasswordWeb,
+} from "./lib/crypto.js";
+import {
+  grafanaCheckReachable,
+  grafanaLokiPush,
+  grafanaLokiQuery,
+  grafanaOtlpPushMetrics,
+  grafanaPromQuery,
+  grafanaPromRangeQuery,
+} from "./lib/grafana.js";
+import { logqlForTenant, selector } from "./lib/queries.js";
+import { redactAttributes, redactLogBody } from "./lib/redact.js";
+import { validateProbeUrlEdge } from "./lib/ssrf.js";
+import { runScheduledChecks } from "./cron.js";
+
+const ROLE_RANK: Record<WorkspaceRole, number> = { viewer: 1, operator: 2, admin: 3 };
+
+type AppVars = {
+  sessionUser: SessionUser;
+  sessionId: string;
+};
+
+const app = new Hono<{ Bindings: WorkerEnv; Variables: AppVars }>();
+
+function slugify(name: string): string {
+  const base = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32);
+  return `${base || "workspace"}-${randomToken(3).toLowerCase().replace(/[^a-z0-9]/g, "x")}`;
+}
+
+function isOriginAllowed(origin: string | undefined, webOrigin: string): boolean {
+  if (!origin) return true;
+  if (origin === webOrigin) return true;
+  try {
+    const a = new URL(origin);
+    const b = new URL(webOrigin);
+    const localPair =
+      (a.hostname === "localhost" && b.hostname === "127.0.0.1") ||
+      (a.hostname === "127.0.0.1" && b.hostname === "localhost");
+    return localPair && a.port === b.port && a.protocol === b.protocol;
+  } catch {
+    return false;
+  }
+}
+
+async function getSession(c: Context<{ Bindings: WorkerEnv; Variables: AppVars }>) {
+  const cookieName = c.env.SESSION_COOKIE_NAME ?? "sp_session";
+  const raw = getCookie(c, cookieName);
+  if (!raw) return null;
+  const db = createDb(c.env.DATABASE_URL);
+  const tokenHash = await sha256Hex(raw);
+  const rows = await db
+    .select({
+      sessionId: sessions.id,
+      userId: users.id,
+      email: users.email,
+      workspaceId: workspaces.id,
+      workspaceSlug: workspaces.slug,
+      workspaceName: workspaces.name,
+      role: workspaceMembers.role,
+      isDemo: sessions.isDemo,
+      csrfToken: sessions.csrfToken,
+      expiresAt: sessions.expiresAt,
+    })
+    .from(sessions)
+    .innerJoin(users, eq(sessions.userId, users.id))
+    .innerJoin(workspaces, eq(sessions.workspaceId, workspaces.id))
+    .innerJoin(
+      workspaceMembers,
+      and(eq(workspaceMembers.workspaceId, sessions.workspaceId), eq(workspaceMembers.userId, sessions.userId))
+    )
+    .where(and(eq(sessions.tokenHash, tokenHash), gt(sessions.expiresAt, new Date())))
+    .limit(1);
+  const row = rows[0];
+  if (!row) return null;
+  return {
+    sessionId: row.sessionId,
+    user: {
+      id: row.userId,
+      email: row.email,
+      workspaceId: row.workspaceId,
+      workspaceSlug: row.workspaceSlug,
+      workspaceName: row.workspaceName,
+      role: row.role,
+      isDemo: row.isDemo,
+      csrfToken: row.csrfToken,
+      expiresAt: row.expiresAt.toISOString(),
+    } satisfies SessionUser,
+  };
+}
+
+function checkCsrf(c: { env: WorkerEnv; req: { header: (k: string) => string | undefined } }, user: SessionUser): boolean {
+  if (!isOriginAllowed(c.req.header("origin"), c.env.WEB_ORIGIN)) return false;
+  const token = c.req.header("x-csrf-token");
+  return typeof token === "string" && timingSafeEqualStr(token, user.csrfToken);
+}
+
+// Health & readiness
+app.get("/healthz", (c) =>
+  c.json({ status: "ok", service: "stratapulse-worker", timestamp: new Date().toISOString() })
+);
+
+app.get("/readyz", async (c) => {
+  const db = createDb(c.env.DATABASE_URL);
+  const [pgOk, graf] = await Promise.all([
+    db.select({ id: workspaces.id }).from(workspaces).limit(1).then(() => true).catch(() => false),
+    grafanaCheckReachable(c.env),
+  ]);
+  const status = !pgOk ? "error" : !graf.prometheus || !graf.loki ? "degraded" : "ok";
+  return c.json(
+    {
+      status,
+      service: "stratapulse-worker",
+      timestamp: new Date().toISOString(),
+      checks: {
+        postgres: pgOk ? "up" : "down",
+        prometheus: graf.prometheus ? "up" : "down",
+        loki: graf.loki ? "up" : "down",
+      },
+    },
+    pgOk ? 200 : 503
+  );
+});
+
+// Auth routes
+app.post("/api/auth/signup", async (c) => {
+  if (!isOriginAllowed(c.req.header("origin"), c.env.WEB_ORIGIN)) {
+    return c.json({ error: "invalid_origin", message: "Origin mismatch" }, 403);
+  }
+  const parsed = SignupRequestSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    return c.json({ error: "validation_error", message: parsed.error.issues[0]?.message ?? "Invalid input" }, 400);
+  }
+
+  const db = createDb(c.env.DATABASE_URL);
+  const email = parsed.data.email.trim().toLowerCase();
+  const exists = (await db.select({ id: users.id }).from(users).where(eq(users.email, email)).limit(1))[0];
+  if (exists) {
+    return c.json({ error: "email_exists", message: "An account with that email already exists." }, 409);
+  }
+
+  const slug = slugify(parsed.data.workspaceName);
+  const starterKey = await generateApiKeyWeb();
+  const rawToken = randomToken(32);
+  const csrfToken = randomToken(24);
+  const expiresAt = new Date(Date.now() + Number(c.env.SESSION_TTL_HOURS ?? 24) * 3_600_000);
+
+  const [createdUser] = await db
+    .insert(users)
+    .values({ email, passwordHash: await hashPasswordWeb(parsed.data.password) })
+    .returning({ id: users.id, email: users.email });
+  if (!createdUser) return c.json({ error: "signup_failed" }, 500);
+
+  const [ws] = await db
+    .insert(workspaces)
+    .values({ name: parsed.data.workspaceName.trim(), slug, isDemo: false })
+    .returning();
+  if (!ws) return c.json({ error: "signup_failed" }, 500);
+
+  await Promise.all([
+    db.insert(workspaceMembers).values({ workspaceId: ws.id, userId: createdUser.id, role: "admin" }),
+    db.insert(dashboardPrefs).values({ userId: createdUser.id, workspaceId: ws.id, layoutJson: {}, defaultTimeRange: "15m" }),
+    db.insert(apiKeys).values({ workspaceId: ws.id, name: "Default Ingest Key", keyPrefix: starterKey.prefix, keyHash: starterKey.hash, createdBy: createdUser.id }),
+    db.insert(sessions).values({ userId: createdUser.id, workspaceId: ws.id, tokenHash: await sha256Hex(rawToken), csrfToken, isDemo: false, expiresAt }),
+    db.insert(auditEvents).values({ workspaceId: ws.id, actorType: "user", actorUserId: createdUser.id, action: "workspace.created", resourceType: "workspace", resourceId: ws.id, metadataJson: { plan: "free-forever" } }),
+  ]);
+
+  setCookie(c, c.env.SESSION_COOKIE_NAME ?? "sp_session", rawToken, {
+    httpOnly: true,
+    sameSite: "Lax",
+    secure: c.env.NODE_ENV === "production",
+    path: "/",
+    expires: expiresAt,
+  });
+
+  return c.json(
+    {
+      user: {
+        id: createdUser.id,
+        email: createdUser.email,
+        workspaceId: ws.id,
+        workspaceSlug: ws.slug,
+        workspaceName: ws.name,
+        role: "admin",
+        isDemo: false,
+        csrfToken,
+        expiresAt: expiresAt.toISOString(),
+      },
+      starterApiKey: { name: "Default Ingest Key", prefix: starterKey.prefix, key: starterKey.plaintext },
+    },
+    201
+  );
+});
+
+app.post("/api/auth/login", async (c) => {
+  if (!isOriginAllowed(c.req.header("origin"), c.env.WEB_ORIGIN)) {
+    return c.json({ error: "invalid_origin", message: "Origin mismatch" }, 403);
+  }
+  const parsed = LoginRequestSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: "validation_error", message: "Invalid credentials" }, 400);
+
+  const db = createDb(c.env.DATABASE_URL);
+  const email = parsed.data.email.trim().toLowerCase();
+  const userRow = (await db.select().from(users).where(eq(users.email, email)).limit(1))[0];
+  if (!userRow || !(await verifyPasswordWeb(parsed.data.password, userRow.passwordHash))) {
+    return c.json({ error: "invalid_credentials", message: "Invalid email or password" }, 401);
+  }
+  const membership = (
+    await db
+      .select({ workspaceId: workspaces.id, workspaceSlug: workspaces.slug, workspaceName: workspaces.name, role: workspaceMembers.role })
+      .from(workspaceMembers)
+      .innerJoin(workspaces, eq(workspaceMembers.workspaceId, workspaces.id))
+      .where(eq(workspaceMembers.userId, userRow.id))
+      .limit(1)
+  )[0];
+  if (!membership) return c.json({ error: "no_workspace" }, 403);
+
+  const rawToken = randomToken(32);
+  const csrfToken = randomToken(24);
+  const expiresAt = new Date(Date.now() + Number(c.env.SESSION_TTL_HOURS ?? 24) * 3_600_000);
+  await db.insert(sessions).values({
+    userId: userRow.id,
+    workspaceId: membership.workspaceId,
+    tokenHash: await sha256Hex(rawToken),
+    csrfToken,
+    isDemo: false,
+    expiresAt,
+  });
+
+  setCookie(c, c.env.SESSION_COOKIE_NAME ?? "sp_session", rawToken, {
+    httpOnly: true,
+    sameSite: "Lax",
+    secure: c.env.NODE_ENV === "production",
+    path: "/",
+    expires: expiresAt,
+  });
+
+  return c.json({
+    user: {
+      id: userRow.id,
+      email: userRow.email,
+      workspaceId: membership.workspaceId,
+      workspaceSlug: membership.workspaceSlug,
+      workspaceName: membership.workspaceName,
+      role: membership.role,
+      isDemo: false,
+      csrfToken,
+      expiresAt: expiresAt.toISOString(),
+    },
+  });
+});
+
+app.post("/api/auth/demo", async (c) => {
+  if (!isTrue(c.env.DEMO_MODE, true)) return c.json({ error: "demo_disabled", message: "Demo mode disabled" }, 404);
+  if (!isOriginAllowed(c.req.header("origin"), c.env.WEB_ORIGIN)) {
+    return c.json({ error: "invalid_origin", message: "Origin mismatch" }, 403);
+  }
+  const db = createDb(c.env.DATABASE_URL);
+  const demoWs = (await db.select().from(workspaces).where(eq(workspaces.isDemo, true)).limit(1))[0];
+  const demoUser = (await db.select().from(users).where(eq(users.email, "demo@stratapulse.local")).limit(1))[0];
+  if (!demoWs || !demoUser) return c.json({ error: "demo_unseeded", message: "Demo workspace not seeded" }, 503);
+
+  const rawToken = randomToken(32);
+  const csrfToken = randomToken(24);
+  const expiresAt = new Date(Date.now() + Number(c.env.DEMO_SESSION_TTL_HOURS ?? 4) * 3_600_000);
+  await db.insert(sessions).values({
+    userId: demoUser.id,
+    workspaceId: demoWs.id,
+    tokenHash: await sha256Hex(rawToken),
+    csrfToken,
+    isDemo: true,
+    expiresAt,
+  });
+
+  setCookie(c, c.env.SESSION_COOKIE_NAME ?? "sp_session", rawToken, {
+    httpOnly: true,
+    sameSite: "Lax",
+    secure: c.env.NODE_ENV === "production",
+    path: "/",
+    expires: expiresAt,
+  });
+
+  return c.json({
+    user: {
+      id: demoUser.id,
+      email: demoUser.email,
+      workspaceId: demoWs.id,
+      workspaceSlug: demoWs.slug,
+      workspaceName: demoWs.name,
+      role: "viewer",
+      isDemo: true,
+      csrfToken,
+      expiresAt: expiresAt.toISOString(),
+    },
+  });
+});
+
+app.get("/api/auth/me", async (c) => {
+  const sess = await getSession(c);
+  if (!sess) return c.json({ error: "unauthorized" }, 401);
+  return c.json({ user: sess.user });
+});
+
+app.post("/api/auth/logout", async (c) => {
+  const sess = await getSession(c);
+  if (!sess) return c.json({ error: "unauthorized" }, 401);
+  if (!checkCsrf(c, sess.user)) return c.json({ error: "invalid_csrf" }, 403);
+  const db = createDb(c.env.DATABASE_URL);
+  await db.delete(sessions).where(eq(sessions.id, sess.sessionId));
+  deleteCookie(c, c.env.SESSION_COOKIE_NAME ?? "sp_session", { path: "/" });
+  return c.json({ ok: true });
+});
+
+// Public API-key-authenticated multi-tenant ingest proxy (redacts BEFORE Grafana Cloud Loki!)
+app.post("/api/ingest/:kind", async (c) => {
+  const kind = c.req.param("kind");
+  if (kind !== "metrics" && kind !== "logs") return c.json({ error: "not_found" }, 404);
+  const auth = c.req.header("authorization") ?? "";
+  const rawKey = auth.toLowerCase().startsWith("bearer ")
+    ? auth.slice(7).trim()
+    : (c.req.header("x-api-key") ?? "").trim();
+  if (!rawKey.startsWith("sp_live_")) {
+    return c.json({ error: "invalid_api_key", message: "Provide a valid sp_live_ API key." }, 401);
+  }
+
+  const db = createDb(c.env.DATABASE_URL);
+  const keyHash = await sha256Hex(rawKey);
+  const found = (
+    await db
+      .select({ keyId: apiKeys.id, workspaceSlug: workspaces.slug })
+      .from(apiKeys)
+      .innerJoin(workspaces, eq(apiKeys.workspaceId, workspaces.id))
+      .where(and(eq(apiKeys.keyHash, keyHash), isNull(apiKeys.revokedAt)))
+      .limit(1)
+  )[0];
+  if (!found) return c.json({ error: "invalid_api_key" }, 401);
+
+  const payload = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!payload || typeof payload !== "object") return c.json({ error: "invalid_payload" }, 400);
+
+  if (kind === "logs" && Array.isArray(payload.resourceLogs)) {
+    const streams: Array<{ stream: Record<string, string>; values: Array<[string, string]> }> = [];
+    for (const rl of payload.resourceLogs as Array<Record<string, unknown>>) {
+      const scopeLogs = Array.isArray(rl.scopeLogs) ? (rl.scopeLogs as Array<Record<string, unknown>>) : [];
+      for (const sl of scopeLogs) {
+        const records = Array.isArray(sl.logRecords) ? (sl.logRecords as Array<Record<string, unknown>>) : [];
+        for (const lr of records) {
+          const attrs = redactAttributes(lr.attributes as Array<{ key: string; value: Record<string, unknown> }> | undefined);
+          const getAttr = (k: string) =>
+            String(attrs.find((a) => a.key === k)?.value?.stringValue ?? "");
+          const rawBody =
+            typeof (lr.body as { stringValue?: string } | undefined)?.stringValue === "string"
+              ? (lr.body as { stringValue: string }).stringValue
+              : JSON.stringify(lr.body ?? {});
+          const safeBody = redactLogBody(rawBody);
+          const tsNs = typeof lr.timeUnixNano === "string" ? lr.timeUnixNano : `${BigInt(Date.now()) * 1_000_000n}`;
+          streams.push({
+            stream: {
+              workspace_id: found.workspaceSlug,
+              service: getAttr("service") || "app",
+              environment: getAttr("environment") || "prod",
+              region: getAttr("region") || "us-east",
+              severity: (getAttr("severity") || String(lr.severityText ?? "info")).toLowerCase(),
+            },
+            values: [[tsNs, safeBody]],
+          });
+        }
+      }
+    }
+    const ok = await grafanaLokiPush(c.env, streams);
+    await db.update(apiKeys).set({ lastUsedAt: new Date() }).where(eq(apiKeys.id, found.keyId));
+    return ok ? c.json({ accepted: true, workspace: found.workspaceSlug }, 202) : c.json({ error: "loki_push_failed" }, 502);
+  }
+
+  const ok = await grafanaOtlpPushMetrics(c.env, payload);
+  await db.update(apiKeys).set({ lastUsedAt: new Date() }).where(eq(apiKeys.id, found.keyId));
+  return ok
+    ? c.json({ accepted: true, workspace: found.workspaceSlug }, 202)
+    : c.json({ error: "otlp_not_configured", message: "Set GRAFANA_OTLP_URL and GRAFANA_OTLP_AUTH secrets." }, 501);
+});
+
+// Single-snapshot SSE endpoint with `retry: 5000` so EventSource auto-polls every 5s on Workers Free!
+app.get("/api/stream", async (c) => {
+  const sess = await getSession(c);
+  if (!sess) return c.json({ error: "unauthorized" }, 401);
+  const envParam = EnvironmentSchema.catch("prod").parse(c.req.query("env"));
+  const rangeParam = TimeRangeSchema.catch("15m").parse(c.req.query("range"));
+  const regionParam = RegionSchema.optional().catch(undefined).parse(c.req.query("region"));
+  const serviceParam = c.req.query("service") || undefined;
+
+  const lines: string[] = [
+    "retry: 5000",
+    `event: heartbeat\ndata: ${JSON.stringify({ ts: new Date().toISOString() })}\n`,
+  ];
+
+  try {
+    const sel = selector({
+      workspace_id: sess.user.workspaceSlug,
+      environment: envParam,
+      region: regionParam,
+      service: serviceParam,
+    });
+    const nowSec = Math.floor(Date.now() / 1000);
+    const [p95, rps] = await Promise.all([
+      grafanaPromQuery(c.env, `histogram_quantile(0.95, sum by (le) (rate(http_server_request_duration_seconds_bucket${sel}[5m]))) * 1000`),
+      grafanaPromQuery(c.env, `sum(rate(http_server_requests_total${sel}[1m]))`),
+    ]);
+    const val = (v: typeof p95) => {
+      const n = Number(v[0]?.value?.[1]);
+      return Number.isFinite(n) ? Number(n.toFixed(3)) : null;
+    };
+    lines.push(
+      `event: metrics\ndata: ${JSON.stringify({
+        ts: new Date().toISOString(),
+        range: rangeParam,
+        points: [
+          { metric: "p95_ms", timestamp: nowSec, value: val(p95) },
+          { metric: "rps", timestamp: nowSec, value: val(rps) },
+        ],
+      })}\n`
+    );
+  } catch {
+    // Graceful degradation
+  }
+
+  return new Response(lines.join("\n") + "\n", {
+    status: 200,
+    headers: {
+      "Content-Type": "text/event-stream",
+      "Cache-Control": "no-cache, no-transform",
+    },
+  });
+});
+
+// Services & Probes
+app.get("/api/services", async (c) => {
+  const sess = await getSession(c);
+  if (!sess) return c.json({ error: "unauthorized" }, 401);
+  const db = createDb(c.env.DATABASE_URL);
+  const [svcRows, activeInc] = await Promise.all([
+    db.select().from(services).where(eq(services.workspaceId, sess.user.workspaceId)),
+    db.select().from(incidents).where(and(eq(incidents.workspaceId, sess.user.workspaceId), inArray(incidents.status, ["open", "acknowledged"]))),
+  ]);
+  return c.json({
+    services: svcRows.map((s) => ({
+      id: s.id,
+      name: s.name,
+      slug: s.slug,
+      environment: s.environment,
+      tags: s.tags,
+      status: activeInc.some((i) => i.serviceId === s.id) ? "firing" : "healthy",
+      activeIncidents: activeInc.filter((i) => i.serviceId === s.id).length,
+      availability: null,
+      lastUpdatedAt: new Date().toISOString(),
+    })),
+    activeFaults: [],
+  });
+});
+
+app.post("/api/services", async (c) => {
+  const sess = await getSession(c);
+  if (!sess) return c.json({ error: "unauthorized" }, 401);
+  if (ROLE_RANK[sess.user.role] < ROLE_RANK.admin || !checkCsrf(c, sess.user)) return c.json({ error: "forbidden" }, 403);
+  const parsed = z.object({
+    name: z.string().trim().min(2).max(80),
+    slug: z.string().trim().min(2).max(64).regex(/^[a-z0-9-]+$/),
+    environment: EnvironmentSchema.default("prod"),
+  }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: "validation_error" }, 400);
+
+  const db = createDb(c.env.DATABASE_URL);
+  const cnt = (await db.select({ value: count() }).from(services).where(eq(services.workspaceId, sess.user.workspaceId)))[0]?.value ?? 0;
+  if (cnt >= FREE_TIER_QUOTAS.maxServices) return c.json({ error: "quota_exceeded", message: "Free Forever limit reached." }, 409);
+  const [created] = await db.insert(services).values({ ...parsed.data, workspaceId: sess.user.workspaceId }).returning();
+  return c.json({ service: created }, 201);
+});
+
+app.delete("/api/services/:id", async (c) => {
+  const sess = await getSession(c);
+  if (!sess) return c.json({ error: "unauthorized" }, 401);
+  if (ROLE_RANK[sess.user.role] < ROLE_RANK.admin || !checkCsrf(c, sess.user)) return c.json({ error: "forbidden" }, 403);
+  const db = createDb(c.env.DATABASE_URL);
+  const [del] = await db.delete(services).where(and(eq(services.id, c.req.param("id")), eq(services.workspaceId, sess.user.workspaceId))).returning();
+  return del ? c.json({ ok: true }) : c.json({ error: "not_found" }, 404);
+});
+
+app.get("/api/probes", async (c) => {
+  const sess = await getSession(c);
+  if (!sess) return c.json({ error: "unauthorized" }, 401);
+  const db = createDb(c.env.DATABASE_URL);
+  return c.json({ probes: await db.select().from(probes).where(eq(probes.workspaceId, sess.user.workspaceId)) });
+});
+
+app.post("/api/probes", async (c) => {
+  const sess = await getSession(c);
+  if (!sess) return c.json({ error: "unauthorized" }, 401);
+  if (ROLE_RANK[sess.user.role] < ROLE_RANK.admin || !checkCsrf(c, sess.user)) return c.json({ error: "forbidden" }, 403);
+  const parsed = z.object({
+    serviceId: z.string().uuid(),
+    region: RegionSchema,
+    endpoint: z.string().url(),
+    timeoutMs: z.number().int().min(200).max(5000).default(2500),
+  }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: "validation_error" }, 400);
+  const ssrf = validateProbeUrlEdge(parsed.data.endpoint);
+  if (!ssrf.ok) return c.json({ error: "invalid_probe_url", message: ssrf.reason }, 400);
+  const db = createDb(c.env.DATABASE_URL);
+  const [created] = await db.insert(probes).values({ ...parsed.data, workspaceId: sess.user.workspaceId, intervalSeconds: 60 }).returning();
+  return c.json({ probe: created }, 201);
+});
+
+app.delete("/api/probes/:id", async (c) => {
+  const sess = await getSession(c);
+  if (!sess) return c.json({ error: "unauthorized" }, 401);
+  if (ROLE_RANK[sess.user.role] < ROLE_RANK.admin || !checkCsrf(c, sess.user)) return c.json({ error: "forbidden" }, 403);
+  const db = createDb(c.env.DATABASE_URL);
+  const [del] = await db.delete(probes).where(and(eq(probes.id, c.req.param("id")), eq(probes.workspaceId, sess.user.workspaceId))).returning();
+  return del ? c.json({ ok: true }) : c.json({ error: "not_found" }, 404);
+});
+
+// Metrics & Logs
+app.get("/api/metrics/latency", async (c) => {
+  const sess = await getSession(c);
+  if (!sess) return c.json({ error: "unauthorized" }, 401);
+  const range = TimeRangeSchema.catch("15m").parse(c.req.query("range"));
+  const environment = EnvironmentSchema.catch("prod").parse(c.req.query("env"));
+  const region = RegionSchema.optional().catch(undefined).parse(c.req.query("region"));
+  const service = c.req.query("service") || undefined;
+  const rangeSec = TIME_RANGE_SECONDS[range];
+  const stepSec = calculatePromqlStepSeconds(rangeSec, { minStepSeconds: 15, targetPoints: 600 });
+  const endSec = Math.floor(Date.now() / 1000);
+  const startSec = endSec - rangeSec;
+  const sel = selector({ workspace_id: sess.user.workspaceSlug, environment, region, service });
+  const mapVals = (arr: Array<{ values: Array<[number, string]> }>) =>
+    (arr[0]?.values ?? []).map(([t, s]) => ({ t, v: Number.isFinite(Number(s)) ? Number(Number(s).toFixed(3)) : null }));
+
+  try {
+    const [p50, p95, p99] = await Promise.all([
+      grafanaPromRangeQuery(c.env, `histogram_quantile(0.50, sum by (le) (rate(http_server_request_duration_seconds_bucket${sel}[5m]))) * 1000`, startSec, endSec, stepSec),
+      grafanaPromRangeQuery(c.env, `histogram_quantile(0.95, sum by (le) (rate(http_server_request_duration_seconds_bucket${sel}[5m]))) * 1000`, startSec, endSec, stepSec),
+      grafanaPromRangeQuery(c.env, `histogram_quantile(0.99, sum by (le) (rate(http_server_request_duration_seconds_bucket${sel}[5m]))) * 1000`, startSec, endSec, stepSec),
+    ]);
+    return c.json({
+      status: p50.length === 0 ? "no_data" : "ok",
+      range,
+      stepSeconds: stepSec,
+      series: { p50: mapVals(p50), p95: mapVals(p95), p99: mapVals(p99) },
+      histogram: LATENCY_HISTOGRAM_BUCKETS_SEC.map((b) => ({ label: b < 1 ? `${Math.round(b * 1000)}ms` : `${b}s`, le: String(b), count: 0 })),
+      fetchedAt: new Date().toISOString(),
+    });
+  } catch {
+    return c.json({ status: "unavailable", message: "Grafana Cloud Prometheus unreachable" }, 503);
+  }
+});
+
+app.get("/api/metrics/throughput", async (c) => {
+  const sess = await getSession(c);
+  if (!sess) return c.json({ error: "unauthorized" }, 401);
+  const range = TimeRangeSchema.catch("15m").parse(c.req.query("range"));
+  const environment = EnvironmentSchema.catch("prod").parse(c.req.query("env"));
+  const region = RegionSchema.optional().catch(undefined).parse(c.req.query("region"));
+  const service = c.req.query("service") || undefined;
+  const rangeSec = TIME_RANGE_SECONDS[range];
+  const stepSec = calculatePromqlStepSeconds(rangeSec, { minStepSeconds: 15, targetPoints: 600 });
+  const endSec = Math.floor(Date.now() / 1000);
+  const startSec = endSec - rangeSec;
+  const sel = selector({ workspace_id: sess.user.workspaceSlug, environment, region, service });
+  const errSel = selector({ workspace_id: sess.user.workspaceSlug, environment, region, service, status_class: "5xx" });
+  const mapVals = (arr: Array<{ values: Array<[number, string]> }>) =>
+    (arr[0]?.values ?? []).map(([t, s]) => ({ t, v: Number.isFinite(Number(s)) ? Number(Number(s).toFixed(4)) : null }));
+
+  try {
+    const [rps, errRate] = await Promise.all([
+      grafanaPromRangeQuery(c.env, `sum(rate(http_server_requests_total${sel}[1m]))`, startSec, endSec, stepSec),
+      grafanaPromRangeQuery(c.env, `sum(rate(http_server_requests_total${errSel}[1m])) / clamp_min(sum(rate(http_server_requests_total${sel}[1m])), 0.001)`, startSec, endSec, stepSec),
+    ]);
+    return c.json({ status: rps.length === 0 ? "no_data" : "ok", range, stepSeconds: stepSec, series: { rps: mapVals(rps), errorRate: mapVals(errRate) }, fetchedAt: new Date().toISOString() });
+  } catch {
+    return c.json({ status: "unavailable" }, 503);
+  }
+});
+
+app.get("/api/logs", async (c) => {
+  const sess = await getSession(c);
+  if (!sess) return c.json({ error: "unauthorized" }, 401);
+  const endNs = (BigInt(Date.now()) * 1_000_000n).toString();
+  const startNs = (BigInt(Date.now() - 15 * 60 * 1000) * 1_000_000n).toString();
+  const logql = logqlForTenant({
+    workspaceSlug: sess.user.workspaceSlug,
+    environment: EnvironmentSchema.catch("prod").parse(c.req.query("env")),
+    service: c.req.query("service") || undefined,
+    region: RegionSchema.optional().catch(undefined).parse(c.req.query("region")),
+    severity: SeveritySchema.optional().catch(undefined).parse(c.req.query("severity")),
+    search: c.req.query("q") || undefined,
+  });
+  try {
+    const logs = await grafanaLokiQuery(c.env, logql, startNs, endNs, Number(c.req.query("limit") ?? 100));
+    return c.json({ status: logs.length === 0 ? "no_data" : "ok", logs, nextCursor: null, fetchedAt: new Date().toISOString() });
+  } catch {
+    return c.json({ status: "unavailable", logs: [], nextCursor: null }, 503);
+  }
+});
+
+// Workspace, API keys, Alerts, Incidents, Members, Audit, Onboarding
+app.get("/api/workspace", async (c) => {
+  const sess = await getSession(c);
+  if (!sess) return c.json({ error: "unauthorized" }, 401);
+  const db = createDb(c.env.DATABASE_URL);
+  const [ws, svcCnt, prbCnt, ruleCnt, keyCnt, memCnt] = await Promise.all([
+    db.select().from(workspaces).where(eq(workspaces.id, sess.user.workspaceId)).limit(1),
+    db.select({ value: count() }).from(services).where(eq(services.workspaceId, sess.user.workspaceId)),
+    db.select({ value: count() }).from(probes).where(eq(probes.workspaceId, sess.user.workspaceId)),
+    db.select({ value: count() }).from(alertRules).where(eq(alertRules.workspaceId, sess.user.workspaceId)),
+    db.select({ value: count() }).from(apiKeys).where(and(eq(apiKeys.workspaceId, sess.user.workspaceId), isNull(apiKeys.revokedAt))),
+    db.select({ value: count() }).from(workspaceMembers).where(eq(workspaceMembers.workspaceId, sess.user.workspaceId)),
+  ]);
+  return c.json({
+    workspace: ws[0] ?? null,
+    plan: FREE_TIER_QUOTAS,
+    usage: {
+      services: svcCnt[0]?.value ?? 0,
+      probes: prbCnt[0]?.value ?? 0,
+      alertRules: ruleCnt[0]?.value ?? 0,
+      apiKeys: keyCnt[0]?.value ?? 0,
+      members: memCnt[0]?.value ?? 0,
+    },
+  });
+});
+
+app.get("/api/api-keys", async (c) => {
+  const sess = await getSession(c);
+  if (!sess) return c.json({ error: "unauthorized" }, 401);
+  if (ROLE_RANK[sess.user.role] < ROLE_RANK.operator) return c.json({ error: "forbidden" }, 403);
+  const db = createDb(c.env.DATABASE_URL);
+  const rows = await db
+    .select({ id: apiKeys.id, name: apiKeys.name, keyPrefix: apiKeys.keyPrefix, lastUsedAt: apiKeys.lastUsedAt, revokedAt: apiKeys.revokedAt, createdAt: apiKeys.createdAt })
+    .from(apiKeys)
+    .where(eq(apiKeys.workspaceId, sess.user.workspaceId))
+    .orderBy(desc(apiKeys.createdAt));
+  return c.json({ apiKeys: rows });
+});
+
+app.post("/api/api-keys", async (c) => {
+  const sess = await getSession(c);
+  if (!sess) return c.json({ error: "unauthorized" }, 401);
+  if (ROLE_RANK[sess.user.role] < ROLE_RANK.admin || !checkCsrf(c, sess.user)) return c.json({ error: "forbidden" }, 403);
+  const parsed = z.object({ name: z.string().trim().min(2).max(60) }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: "validation_error" }, 400);
+  const gen = await generateApiKeyWeb();
+  const db = createDb(c.env.DATABASE_URL);
+  const [created] = await db.insert(apiKeys).values({ workspaceId: sess.user.workspaceId, name: parsed.data.name, keyPrefix: gen.prefix, keyHash: gen.hash, createdBy: sess.user.id }).returning({ id: apiKeys.id, name: apiKeys.name, keyPrefix: apiKeys.keyPrefix, createdAt: apiKeys.createdAt });
+  return c.json({ apiKey: created, plaintextKey: gen.plaintext }, 201);
+});
+
+app.delete("/api/api-keys/:id", async (c) => {
+  const sess = await getSession(c);
+  if (!sess) return c.json({ error: "unauthorized" }, 401);
+  if (ROLE_RANK[sess.user.role] < ROLE_RANK.admin || !checkCsrf(c, sess.user)) return c.json({ error: "forbidden" }, 403);
+  const db = createDb(c.env.DATABASE_URL);
+  await db.update(apiKeys).set({ revokedAt: new Date() }).where(and(eq(apiKeys.id, c.req.param("id")), eq(apiKeys.workspaceId, sess.user.workspaceId)));
+  return c.json({ ok: true });
+});
+
+app.get("/api/alert-rules", async (c) => {
+  const sess = await getSession(c);
+  if (!sess) return c.json({ error: "unauthorized" }, 401);
+  const db = createDb(c.env.DATABASE_URL);
+  return c.json({ rules: await db.select().from(alertRules).where(eq(alertRules.workspaceId, sess.user.workspaceId)).orderBy(desc(alertRules.createdAt)) });
+});
+
+app.post("/api/alert-rules", async (c) => {
+  const sess = await getSession(c);
+  if (!sess) return c.json({ error: "unauthorized" }, 401);
+  if (ROLE_RANK[sess.user.role] < ROLE_RANK.admin || !checkCsrf(c, sess.user)) return c.json({ error: "forbidden" }, 403);
+  const parsed = z.object({
+    serviceId: z.string().uuid(),
+    name: z.string().min(3).max(120),
+    metric: AlertMetricSchema,
+    operator: AlertOperatorSchema,
+    threshold: z.number().finite(),
+    severity: AlertSeveritySchema,
+    windowSeconds: z.number().int().min(30).max(3600).default(60),
+    forDurationSeconds: z.number().int().min(0).max(1800).default(0),
+    resolveForDurationSeconds: z.number().int().min(0).max(1800).default(60),
+  }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: "validation_error" }, 400);
+  const db = createDb(c.env.DATABASE_URL);
+  const [created] = await db.insert(alertRules).values({ ...parsed.data, aggregation: "avg_over_time", workspaceId: sess.user.workspaceId }).returning();
+  return c.json({ rule: created }, 201);
+});
+
+app.get("/api/incidents", async (c) => {
+  const sess = await getSession(c);
+  if (!sess) return c.json({ error: "unauthorized" }, 401);
+  const status = IncidentStatusSchema.optional().catch(undefined).parse(c.req.query("status"));
+  const db = createDb(c.env.DATABASE_URL);
+  const rows = await db
+    .select()
+    .from(incidents)
+    .where(status ? and(eq(incidents.workspaceId, sess.user.workspaceId), eq(incidents.status, status)) : eq(incidents.workspaceId, sess.user.workspaceId))
+    .orderBy(desc(incidents.startedAt))
+    .limit(50);
+  return c.json({ incidents: rows });
+});
+
+app.post("/api/incidents/:id/acknowledge", async (c) => {
+  const sess = await getSession(c);
+  if (!sess) return c.json({ error: "unauthorized" }, 401);
+  if (ROLE_RANK[sess.user.role] < ROLE_RANK.operator || !checkCsrf(c, sess.user)) return c.json({ error: "forbidden" }, 403);
+  const db = createDb(c.env.DATABASE_URL);
+  const [updated] = await db
+    .update(incidents)
+    .set({ status: "acknowledged", acknowledgedAt: new Date(), acknowledgedBy: sess.user.id })
+    .where(and(eq(incidents.id, c.req.param("id")), eq(incidents.workspaceId, sess.user.workspaceId), eq(incidents.status, "open")))
+    .returning();
+  return updated ? c.json({ incident: updated }) : c.json({ error: "not_found" }, 404);
+});
+
+app.get("/api/members", async (c) => {
+  const sess = await getSession(c);
+  if (!sess) return c.json({ error: "unauthorized" }, 401);
+  const db = createDb(c.env.DATABASE_URL);
+  const rows = await db
+    .select({ userId: users.id, email: users.email, role: workspaceMembers.role, joinedAt: workspaceMembers.createdAt })
+    .from(workspaceMembers)
+    .innerJoin(users, eq(workspaceMembers.userId, users.id))
+    .where(eq(workspaceMembers.workspaceId, sess.user.workspaceId));
+  return c.json({ members: rows });
+});
+
+app.post("/api/members", async (c) => {
+  const sess = await getSession(c);
+  if (!sess) return c.json({ error: "unauthorized" }, 401);
+  if (ROLE_RANK[sess.user.role] < ROLE_RANK.admin || !checkCsrf(c, sess.user)) return c.json({ error: "forbidden" }, 403);
+  const parsed = z.object({ email: z.string().email(), role: WorkspaceRoleSchema, password: z.string().min(8).optional() }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: "validation_error" }, 400);
+  const db = createDb(c.env.DATABASE_URL);
+  const email = parsed.data.email.trim().toLowerCase();
+  let target = (await db.select().from(users).where(eq(users.email, email)).limit(1))[0];
+  if (!target) {
+    if (!parsed.data.password) return c.json({ error: "password_required" }, 400);
+    [target] = await db.insert(users).values({ email, passwordHash: await hashPasswordWeb(parsed.data.password) }).returning();
+  }
+  if (!target) return c.json({ error: "failed" }, 500);
+  await db.insert(workspaceMembers).values({ workspaceId: sess.user.workspaceId, userId: target.id, role: parsed.data.role }).onConflictDoUpdate({ target: [workspaceMembers.workspaceId, workspaceMembers.userId], set: { role: parsed.data.role } });
+  return c.json({ member: { userId: target.id, email: target.email, role: parsed.data.role } }, 201);
+});
+
+app.get("/api/audit-events", async (c) => {
+  const sess = await getSession(c);
+  if (!sess) return c.json({ error: "unauthorized" }, 401);
+  if (ROLE_RANK[sess.user.role] < ROLE_RANK.admin) return c.json({ error: "forbidden" }, 403);
+  const db = createDb(c.env.DATABASE_URL);
+  return c.json({ events: await db.select().from(auditEvents).where(eq(auditEvents.workspaceId, sess.user.workspaceId)).orderBy(desc(auditEvents.createdAt)).limit(50) });
+});
+
+app.get("/api/pipeline/health", async (c) => {
+  const sess = await getSession(c);
+  if (!sess) return c.json({ error: "unauthorized" }, 401);
+  const graf = await grafanaCheckReachable(c.env);
+  return c.json({
+    status: graf.prometheus && graf.loki ? "healthy" : "degraded",
+    collectorDroppedMetrics: 0,
+    collectorDroppedLogs: 0,
+    prometheusReachable: graf.prometheus,
+    lokiReachable: graf.loki,
+    postgresReachable: true,
+    scrapeLagSeconds: null,
+    activeSseClients: 0,
+    evaluatorLastTickMs: null,
+    evaluatorStatus: "ok",
+    activeFaults: [],
+    checkedAt: new Date().toISOString(),
+  });
+});
+
+app.post("/api/onboarding/sample", async (c) => {
+  const sess = await getSession(c);
+  if (!sess) return c.json({ error: "unauthorized" }, 401);
+  if (ROLE_RANK[sess.user.role] < ROLE_RANK.operator || !checkCsrf(c, sess.user)) return c.json({ error: "forbidden" }, 403);
+  const nowNano = `${BigInt(Date.now()) * 1_000_000n}`;
+  const safeBody = redactLogBody(
+    JSON.stringify({
+      ts: new Date().toISOString(),
+      event_id: `evt_${randomToken(8)}`,
+      msg: "Sample event from StrataPulse Cloudflare Worker",
+      status: 200,
+      duration_ms: 35,
+      authorization: "Bearer sample_secret_auto_redacted",
+    })
+  );
+  const ok = await grafanaLokiPush(c.env, [
+    {
+      stream: { workspace_id: sess.user.workspaceSlug, service: "starter-app", environment: "prod", region: "us-east", severity: "info" },
+      values: [[nowNano, safeBody]],
+    },
+  ]);
+  return ok ? c.json({ ok: true, workspaceSlug: sess.user.workspaceSlug }) : c.json({ error: "loki_push_failed" }, 502);
+});
+
+export default {
+  fetch: app.fetch,
+  async scheduled(_controller: ScheduledController, env: WorkerEnv, ctx: ExecutionContext) {
+    ctx.waitUntil(runScheduledChecks(env));
+  },
+};

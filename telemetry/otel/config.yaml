@@ -1,0 +1,71 @@
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 192
+    spike_limit_mib: 48
+
+  # OTTL redaction runs BEFORE persistence (scrubs JSON log bodies & attributes)
+  transform/redact:
+    error_mode: ignore
+    log_statements:
+      - context: log
+        statements:
+          - replace_pattern(body, "(?i)\"(authorization|cookie|set-cookie|password|token|api_key|secret)\"\\s*:\\s*\"[^\"]*\"", "\"$1\":\"[REDACTED]\"") where IsString(body)
+          - replace_pattern(body, "(?i)(authorization|cookie|set-cookie|password|token|api_key|secret)\\s*[:=]\\s*(?:Bearer\\s+)?[^\\s\",;}]+", "$1=[REDACTED]") where IsString(body)
+          - set(attributes["authorization"], "[REDACTED]") where attributes["authorization"] != nil
+          - set(attributes["cookie"], "[REDACTED]") where attributes["cookie"] != nil
+          - set(attributes["password"], "[REDACTED]") where attributes["password"] != nil
+          - set(attributes["token"], "[REDACTED]") where attributes["token"] != nil
+          - set(attributes["api_key"], "[REDACTED]") where attributes["api_key"] != nil
+          - set(attributes["secret"], "[REDACTED]") where attributes["secret"] != nil
+    metric_statements:
+      - context: datapoint
+        statements:
+          - delete_key(attributes, "request_id")
+          - delete_key(attributes, "trace_id")
+          - delete_key(attributes, "user_id")
+          - delete_key(attributes, "url_path")
+          - delete_key(attributes, "client_ip")
+
+  batch:
+    send_batch_size: 512
+    timeout: 200ms
+
+exporters:
+  prometheus:
+    endpoint: 0.0.0.0:8889
+    resource_to_telemetry_conversion:
+      enabled: true
+
+  otlphttp/loki:
+    endpoint: http://loki:3100/otlp
+    headers:
+      X-Scope-OrgID: demo
+
+service:
+  telemetry:
+    metrics:
+      level: detailed
+      readers:
+        - pull:
+            exporter:
+              prometheus:
+                host: 0.0.0.0
+                port: 8888
+  pipelines:
+    metrics:
+      receivers: [otlp]
+      processors: [memory_limiter, transform/redact, batch]
+      exporters: [prometheus]
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter, transform/redact, batch]
+      exporters: [otlphttp/loki]

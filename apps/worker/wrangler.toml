@@ -1,0 +1,28 @@
+name = "stratapulse-api"
+main = "src/index.ts"
+compatibility_date = "2025-02-01"
+
+[vars]
+NODE_ENV = "production"
+DEMO_MODE = "true"
+DEMO_FAULT_ENABLED = "false"
+ENABLE_REAL_PROBER = "true"
+SESSION_COOKIE_NAME = "sp_session"
+SESSION_TTL_HOURS = "24"
+DEMO_SESSION_TTL_HOURS = "4"
+
+# Free Cloudflare Cron Trigger: runs real URL uptime probing & alert evaluation every minute (never sleeps!)
+[triggers]
+crons = ["* * * * *"]
+
+# Set secrets via `npx wrangler secret put <NAME>`:
+#   DATABASE_URL              (Neon Postgres connection string)
+#   WEB_ORIGIN                (Your Vercel / Cloudflare Pages URL, e.g. https://stratapulse.vercel.app)
+#   GRAFANA_PROM_URL          (e.g. https://prometheus-prod-XX.grafana.net/api/prom)
+#   GRAFANA_PROM_USER         (numeric instance ID from Grafana Cloud)
+#   GRAFANA_PROM_TOKEN        (Grafana Cloud access policy token with metrics:read & metrics:write)
+#   GRAFANA_LOKI_URL          (e.g. https://logs-prod-XX.grafana.net)
+#   GRAFANA_LOKI_USER         (numeric instance ID from Grafana Cloud)
+#   GRAFANA_LOKI_TOKEN        (Grafana Cloud access policy token with logs:read & logs:write)
+#   GRAFANA_OTLP_URL          (optional, e.g. https://otlp-gateway-prod-XX.grafana.net/otlp)
+#   GRAFANA_OTLP_AUTH         (optional, base64(instanceId:token))

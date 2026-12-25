@@ -1,0 +1,41 @@
+# Automatic HTTPS reverse proxy via Caddy 2
+# Set DOMAIN=pulse.yourdomain.com in infra/.env.prod
+{$DOMAIN} {
+  encode zstd gzip
+
+  header {
+    Strict-Transport-Security "max-age=31536000; includeSubDomains"
+    X-Content-Type-Options "nosniff"
+    X-Frame-Options "DENY"
+    Referrer-Policy "strict-origin-when-cross-origin"
+    -Server
+  }
+
+  # Unbuffered SSE stream endpoint
+  handle /api/stream* {
+    reverse_proxy api:4000 {
+      flush_interval -1
+      header_up X-Real-IP {remote_host}
+    }
+  }
+
+  # Backend REST, ingestion proxy, and health endpoints
+  handle /api/* {
+    reverse_proxy api:4000 {
+      header_up X-Real-IP {remote_host}
+    }
+  }
+  handle /healthz {
+    reverse_proxy api:4000
+  }
+  handle /readyz {
+    reverse_proxy api:4000
+  }
+
+  # Next.js website & console
+  handle {
+    reverse_proxy web:3000 {
+      header_up X-Real-IP {remote_host}
+    }
+  }
+}

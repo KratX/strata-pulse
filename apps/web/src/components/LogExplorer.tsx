@@ -1,0 +1,261 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { LogEntry, Severity } from "@stratapulse/contracts";
+
+interface LogExplorerProps {
+  logs: LogEntry[];
+  paused: boolean;
+  newWhilePaused: number;
+  droppedCount: number;
+  lokiUnavailable: boolean;
+  search: string;
+  severityFilter: Severity | "";
+  drilldownBanner: string | null;
+  onSearchChange: (q: string) => void;
+  onSeverityChange: (s: Severity | "") => void;
+  onResumeLive: () => void;
+  onTogglePause: () => void;
+}
+
+const SEV_STYLES: Record<Severity, string> = {
+  debug: "bg-slate-800 text-slate-400 border-slate-700",
+  info: "bg-sky-500/10 text-sky-300 border-sky-500/30",
+  warn: "bg-amber-500/10 text-amber-300 border-amber-500/30",
+  error: "bg-rose-500/10 text-rose-300 border-rose-500/30",
+};
+
+/** Renders plain text with highlighted matches as React nodes (never dangerouslySetInnerHTML). */
+function HighlightedText({ text, query }: { text: string; query: string }) {
+  const q = query.trim();
+  if (!q) return <>{text}</>;
+  const lower = text.toLowerCase();
+  const qLower = q.toLowerCase();
+  const idx = lower.indexOf(qLower);
+  if (idx === -1) return <>{text}</>;
+  return (
+    <>
+      {text.slice(0, idx)}
+      <mark className="rounded bg-amber-400/30 px-0.5 text-amber-100">
+        {text.slice(idx, idx + q.length)}
+      </mark>
+      {text.slice(idx + q.length)}
+    </>
+  );
+}
+
+export function LogExplorer({
+  logs,
+  paused,
+  newWhilePaused,
+  droppedCount,
+  lokiUnavailable,
+  search,
+  severityFilter,
+  drilldownBanner,
+  onSearchChange,
+  onSeverityChange,
+  onResumeLive,
+  onTogglePause,
+}: LogExplorerProps) {
+  const [selected, setSelected] = useState<LogEntry | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Keyboard shortcuts: "/" focuses search, "Esc" closes detail drawer
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isInput =
+        target?.tagName === "INPUT" ||
+        target?.tagName === "TEXTAREA" ||
+        target?.tagName === "SELECT";
+      if (e.key === "/" && !isInput) {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      } else if (e.key === "Escape" && selected) {
+        setSelected(null);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [selected]);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return logs.filter((l) => {
+      if (severityFilter && l.severity !== severityFilter) return false;
+      if (!q) return true;
+      return (
+        l.msg.toLowerCase().includes(q) ||
+        l.service.toLowerCase().includes(q) ||
+        l.region.toLowerCase().includes(q) ||
+        (l.request_id?.toLowerCase().includes(q) ?? false)
+      );
+    });
+  }, [logs, search, severityFilter]);
+
+  return (
+    <section className="flex flex-col rounded-xl border border-slate-800/90 bg-slate-950/70">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 px-4 py-3">
+        <div className="flex items-center gap-2.5">
+          <h2 className="text-sm font-semibold text-white">Live Structured Logs</h2>
+          <span className="rounded border border-slate-800 bg-slate-900 px-2 py-0.5 font-mono text-[11px] text-slate-400">
+            {filtered.length} rows
+          </span>
+          {paused ? (
+            <span className="rounded border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-300">
+              ❚❚ PAUSED {newWhilePaused > 0 ? `• ${newWhilePaused} new` : ""}
+            </span>
+          ) : (
+            <span className="rounded border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-300">
+              ● LIVE
+            </span>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            ref={searchInputRef}
+            type="search"
+            value={search}
+            onChange={(e) => onSearchChange(e.target.value)}
+            placeholder="Filter logs (press /)..."
+            aria-label="Filter logs"
+            className="w-52 rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400 focus:outline-none"
+          />
+          <select
+            value={severityFilter}
+            onChange={(e) => onSeverityChange(e.target.value as Severity | "")}
+            aria-label="Severity filter"
+            className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-slate-100 focus:border-sky-400 focus:outline-none"
+          >
+            <option value="">All severities</option>
+            <option value="error">ERROR</option>
+            <option value="warn">WARN</option>
+            <option value="info">INFO</option>
+            <option value="debug">DEBUG</option>
+          </select>
+          <button
+            type="button"
+            onClick={paused ? onResumeLive : onTogglePause}
+            className="rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
+          >
+            {paused ? "Resume live" : "Pause tail"}
+          </button>
+        </div>
+      </div>
+
+      {drilldownBanner ? (
+        <div className="flex items-center justify-between border-b border-sky-500/30 bg-sky-500/10 px-4 py-2 text-xs text-sky-200">
+          <span>{drilldownBanner}</span>
+          <button
+            type="button"
+            onClick={onResumeLive}
+            className="rounded border border-sky-400/50 bg-sky-500/20 px-2 py-0.5 font-medium text-sky-100 hover:bg-sky-500/30"
+          >
+            Resume live
+          </button>
+        </div>
+      ) : null}
+
+      {droppedCount > 0 ? (
+        <div className="border-b border-amber-500/30 bg-amber-500/10 px-4 py-1.5 text-xs text-amber-200">
+          ⚠ {droppedCount} log lines dropped (bounded 500-line slow-consumer ring buffer)
+        </div>
+      ) : null}
+
+      {lokiUnavailable ? (
+        <div className="px-4 py-8 text-center text-xs text-amber-300">
+          ▲ Log store unavailable — metrics and incidents remain unaffected.
+        </div>
+      ) : filtered.length === 0 ? (
+        <div className="px-4 py-8 text-center text-xs text-slate-500">
+          No log events match the current filters.
+        </div>
+      ) : (
+        <div className="max-h-72 overflow-auto font-mono text-xs">
+          <table className="w-full border-collapse text-left">
+            <thead className="sticky top-0 bg-slate-900/95 text-[10px] uppercase tracking-wider text-slate-500">
+              <tr>
+                <th className="px-3 py-2">Time (UTC)</th>
+                <th className="px-2 py-2">Sev</th>
+                <th className="px-2 py-2">Service</th>
+                <th className="px-2 py-2">Region</th>
+                <th className="px-3 py-2">Message</th>
+                <th className="px-3 py-2 text-right">Lat</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-800/60">
+              {filtered.map((entry) => (
+                <tr
+                  key={`${entry.event_id}-${entry.ts_ns}`}
+                  onClick={() => setSelected(entry)}
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") setSelected(entry);
+                  }}
+                  className="cursor-pointer hover:bg-slate-800/50 focus:bg-slate-800/60 focus:outline-none"
+                >
+                  <td className="whitespace-nowrap px-3 py-1.5 text-slate-400">
+                    {entry.ts.slice(11, 23)}
+                  </td>
+                  <td className="px-2 py-1.5">
+                    <span
+                      className={`inline-block rounded border px-1.5 py-0.5 text-[10px] font-semibold uppercase ${SEV_STYLES[entry.severity]}`}
+                    >
+                      {entry.severity}
+                    </span>
+                  </td>
+                  <td className="whitespace-nowrap px-2 py-1.5 text-sky-300">{entry.service}</td>
+                  <td className="whitespace-nowrap px-2 py-1.5 text-slate-400">{entry.region}</td>
+                  <td className="max-w-md truncate px-3 py-1.5 text-slate-200">
+                    <HighlightedText text={entry.msg} query={search} />
+                  </td>
+                  <td className="whitespace-nowrap px-3 py-1.5 text-right text-slate-400">
+                    {entry.duration_ms !== undefined ? `${entry.duration_ms}ms` : "—"}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {selected ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Structured log detail"
+          className="fixed inset-0 z-50 flex justify-end bg-black/60"
+          onClick={() => setSelected(null)}
+        >
+          <div
+            className="flex h-full w-full max-w-lg flex-col border-l border-slate-800 bg-slate-950 p-6 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-800 pb-4">
+              <div>
+                <h3 className="text-sm font-semibold text-white">Structured Log Detail</h3>
+                <p className="font-mono text-xs text-slate-400">{selected.event_id}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelected(null)}
+                className="rounded border border-slate-700 px-2.5 py-1 text-xs text-slate-300 hover:bg-slate-800"
+              >
+                Close (Esc)
+              </button>
+            </div>
+            <pre className="mt-4 flex-1 overflow-auto rounded-lg border border-slate-800 bg-slate-900 p-4 font-mono text-xs text-emerald-200">
+              {JSON.stringify(selected, null, 2)}
+            </pre>
+            <p className="mt-3 text-[11px] text-slate-500">
+              Rendered safely as plain text. Sensitive headers/tokens are redacted by the OTel
+              Collector OTTL processor before storage.
+            </p>
+          </div>
+        </div>
+      ) : null}
+    </section>
+  );
+}

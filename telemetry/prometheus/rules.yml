@@ -1,0 +1,32 @@
+groups:
+  # Fast rules for live alerting & <=25s demo detection
+  - name: stratapulse_fast_rules
+    interval: 10s
+    rules:
+      - record: stratapulse:probe_availability:30s
+        expr: avg_over_time(probe_success[30s])
+
+      - record: stratapulse:http_req_rate:1m
+        expr: sum by (workspace_id, service, environment, region) (rate(http_server_requests_total[1m]))
+
+      - record: stratapulse:http_error_ratio:1m
+        expr: |
+          sum by (workspace_id, service, environment, region) (rate(http_server_requests_total{status_class="5xx"}[1m]))
+          /
+          clamp_min(sum by (workspace_id, service, environment, region) (rate(http_server_requests_total[1m])), 0.001)
+
+  # Trend rules for dashboard panels & longer ranges
+  - name: stratapulse_trend_rules
+    interval: 15s
+    rules:
+      - record: stratapulse:probe_availability:5m
+        expr: avg_over_time(probe_success[5m])
+
+      - record: stratapulse:http_latency_p50:5m
+        expr: histogram_quantile(0.50, sum by (le, workspace_id, service, environment, region) (rate(http_server_request_duration_seconds_bucket[5m])))
+
+      - record: stratapulse:http_latency_p95:5m
+        expr: histogram_quantile(0.95, sum by (le, workspace_id, service, environment, region) (rate(http_server_request_duration_seconds_bucket[5m])))
+
+      - record: stratapulse:http_latency_p99:5m
+        expr: histogram_quantile(0.99, sum by (le, workspace_id, service, environment, region) (rate(http_server_request_duration_seconds_bucket[5m])))

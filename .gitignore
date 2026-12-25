@@ -1,0 +1,26 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Builds & caches
+dist/
+.next/
+out/
+coverage/
+*.tsbuildinfo
+
+# Local env & secrets
+.env
+infra/.env
+*.local
+
+# IDE & OS
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Logs & Playwright artifacts
+*.log
+playwright-report/
+test-results/

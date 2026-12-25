@@ -1,0 +1,276 @@
+import { and, eq, inArray } from "drizzle-orm";
+import type { WorkerEnv } from "./env.js";
+import { isTrue } from "./env.js";
+import { alertRules, auditEvents, createDb, incidents, probes, services, workspaces } from "./db.js";
+import { grafanaLokiPush, grafanaOtlpPushMetrics, grafanaPromQuery } from "./lib/grafana.js";
+import { selector } from "./lib/queries.js";
+import { validateProbeUrlEdge } from "./lib/ssrf.js";
+
+function isBreached(value: number, op: "gt" | "gte" | "lt" | "lte", threshold: number): boolean {
+  if (op === "gt") return value > threshold;
+  if (op === "gte") return value >= threshold;
+  if (op === "lt") return value < threshold;
+  return value <= threshold;
+}
+
+/**
+ * Runs every minute via Cloudflare Cron Trigger (`* * * * *`):
+ *   1. Executes real HTTP/HTTPS uptime checks for enabled user probes (SSRF-guarded)
+ *   2. Pushes probe results & failure logs to Grafana Cloud (14-day retention)
+ *   3. Evaluates alert rules with hysteresis & eval_frozen (never false-resolves on outage)
+ */
+export async function runScheduledChecks(env: WorkerEnv): Promise<void> {
+  const db = createDb(env.DATABASE_URL);
+  const now = new Date();
+  const nowMs = now.getTime();
+  const nowNano = `${BigInt(nowMs) * 1_000_000n}`;
+
+  // 1. Real URL uptime probing
+  if (isTrue(env.ENABLE_REAL_PROBER, true)) {
+    const activeProbes = await db
+      .select({
+        probe: probes,
+        workspaceSlug: workspaces.slug,
+        serviceSlug: services.slug,
+        environment: services.environment,
+      })
+      .from(probes)
+      .innerJoin(workspaces, eq(probes.workspaceId, workspaces.id))
+      .innerJoin(services, eq(probes.serviceId, services.id))
+      .where(eq(probes.enabled, true));
+
+    const lokiStreams: Array<{ stream: Record<string, string>; values: Array<[string, string]> }> = [];
+    const metricPoints: Array<Record<string, unknown>> = [];
+
+    for (const item of activeProbes.slice(0, 25)) {
+      const { probe, workspaceSlug, serviceSlug, environment } = item;
+      const ssrf = validateProbeUrlEdge(probe.endpoint);
+      let ok = 0;
+      let status = 0;
+      let durationSec = 0;
+      let errMsg: string | null = null;
+
+      if (!ssrf.ok) {
+        errMsg = `Blocked by SSRF policy: ${ssrf.reason}`;
+      } else {
+        const t0 = performance.now();
+        try {
+          const res = await fetch(probe.endpoint, {
+            method: probe.method,
+            redirect: "manual",
+            signal: AbortSignal.timeout(Math.min(5000, probe.timeoutMs)),
+            headers: { "User-Agent": "StrataPulse-EdgeProber/1.0" },
+          });
+          durationSec = (performance.now() - t0) / 1000;
+          status = res.status;
+          ok = res.status === probe.expectedStatus ? 1 : 0;
+          if (!ok) errMsg = `Expected HTTP ${probe.expectedStatus}, got ${res.status}`;
+        } catch (err) {
+          durationSec = (performance.now() - t0) / 1000;
+          errMsg = err instanceof Error ? err.message : "Probe request failed";
+        }
+      }
+
+      const attrs = [
+        { key: "workspace_id", value: { stringValue: workspaceSlug } },
+        { key: "service", value: { stringValue: serviceSlug } },
+        { key: "environment", value: { stringValue: environment } },
+        { key: "region", value: { stringValue: probe.region } },
+        { key: "probe_id", value: { stringValue: probe.id.slice(0, 12) } },
+      ];
+      metricPoints.push({ attributes: attrs, timeUnixNano: nowNano, asDouble: ok });
+
+      if (!ok || durationSec > 1.5) {
+        lokiStreams.push({
+          stream: {
+            workspace_id: workspaceSlug,
+            service: serviceSlug,
+            environment,
+            region: probe.region,
+            severity: ok ? "warn" : "error",
+          },
+          values: [
+            [
+              nowNano,
+              JSON.stringify({
+                ts: now.toISOString(),
+                event_id: `evt_${crypto.randomUUID().slice(0, 12)}`,
+                msg: errMsg ?? `Slow probe response (${Math.round(durationSec * 1000)}ms)`,
+                duration_ms: Math.round(durationSec * 1000),
+                status,
+                probe_id: probe.id.slice(0, 12),
+                source: "cf-cron-prober",
+              }),
+            ],
+          ],
+        });
+      }
+    }
+
+    if (lokiStreams.length > 0) {
+      await grafanaLokiPush(env, lokiStreams).catch(() => {});
+    }
+    if (metricPoints.length > 0) {
+      await grafanaOtlpPushMetrics(env, {
+        resourceMetrics: [
+          {
+            resource: { attributes: [{ key: "service.name", value: { stringValue: "stratapulse-cf-prober" } }] },
+            scopeMetrics: [
+              {
+                scope: { name: "stratapulse.edge", version: "1.0.0" },
+                metrics: [{ name: "probe_success", gauge: { dataPoints: metricPoints } }],
+              },
+            ],
+          },
+        ],
+      }).catch(() => {});
+    }
+  }
+
+  // 2. Alert evaluation (with hysteresis + eval_frozen)
+  const rules = await db
+    .select({
+      rule: alertRules,
+      workspaceSlug: workspaces.slug,
+      serviceSlug: services.slug,
+      serviceName: services.name,
+      environment: services.environment,
+    })
+    .from(alertRules)
+    .innerJoin(workspaces, eq(alertRules.workspaceId, workspaces.id))
+    .innerJoin(services, eq(alertRules.serviceId, services.id))
+    .where(eq(alertRules.enabled, true));
+
+  for (const item of rules) {
+    const { rule, workspaceSlug, serviceSlug, serviceName, environment } = item;
+    const sel = selector({ workspace_id: workspaceSlug, service: serviceSlug, environment });
+    const win = `${Math.max(60, rule.windowSeconds)}s`;
+    const expr =
+      rule.metric === "probe_availability"
+        ? `min(avg_over_time(probe_success${sel}[${win}]))`
+        : rule.metric === "error_rate"
+          ? `sum(rate(http_server_requests_total${selector({ workspace_id: workspaceSlug, service: serviceSlug, environment, status_class: "5xx" })}[1m])) / clamp_min(sum(rate(http_server_requests_total${sel}[1m])), 0.001)`
+          : `sum(rate(http_server_requests_total${sel}[1m]))`;
+
+    let observed: number | null = null;
+    let queryFailed = false;
+    try {
+      const vec = await grafanaPromQuery(env, expr);
+      const raw = vec[0]?.value?.[1];
+      if (raw !== undefined) {
+        const n = Number(raw);
+        if (Number.isFinite(n)) observed = n;
+      }
+    } catch {
+      queryFailed = true;
+    }
+
+    if (queryFailed || observed === null) {
+      await db
+        .update(alertRules)
+        .set({ lastEvalStatus: queryFailed ? "eval_error" : "no_data", lastEvaluatedAt: now })
+        .where(eq(alertRules.id, rule.id));
+      continue;
+    }
+
+    const breached = isBreached(observed, rule.operator, rule.threshold);
+    const dedupKey = `${rule.id}:${serviceSlug}`;
+
+    if (breached) {
+      const shouldFire =
+        rule.state === "firing" ||
+        rule.state === "resolving" ||
+        rule.forDurationSeconds <= 0 ||
+        (rule.state === "pending" &&
+          rule.pendingSince !== null &&
+          (nowMs - rule.pendingSince.getTime()) / 1000 >= rule.forDurationSeconds);
+
+      if (shouldFire) {
+        await db
+          .update(alertRules)
+          .set({ state: "firing", healthySince: null, lastEvalStatus: "ok", lastEvaluatedAt: now })
+          .where(eq(alertRules.id, rule.id));
+
+        if (rule.state !== "firing" && rule.state !== "resolving") {
+          const [created] = await db
+            .insert(incidents)
+            .values({
+              workspaceId: rule.workspaceId,
+              serviceId: rule.serviceId,
+              alertRuleId: rule.id,
+              ruleSnapshotJson: { ruleName: rule.name, metric: rule.metric, threshold: rule.threshold, observed },
+              dedupKey,
+              severity: rule.severity,
+              status: "open",
+              summary: `${serviceName}: ${rule.name} (observed ${observed.toFixed(3)})`,
+              startedAt: now,
+              lastSeenAt: now,
+            })
+            .onConflictDoNothing()
+            .returning();
+
+          if (created) {
+            await db.insert(auditEvents).values({
+              workspaceId: rule.workspaceId,
+              actorType: "system",
+              actorUserId: null,
+              action: "incident.opened",
+              resourceType: "incident",
+              resourceId: created.id,
+              metadataJson: { ruleId: rule.id, observed },
+            });
+          }
+        }
+      } else {
+        await db
+          .update(alertRules)
+          .set({
+            state: "pending",
+            pendingSince: rule.pendingSince ?? now,
+            lastEvalStatus: "ok",
+            lastEvaluatedAt: now,
+          })
+          .where(eq(alertRules.id, rule.id));
+      }
+    } else if (rule.state === "firing" || rule.state === "resolving") {
+      const healthyStart = rule.healthySince ?? now;
+      if ((nowMs - healthyStart.getTime()) / 1000 >= rule.resolveForDurationSeconds) {
+        await db
+          .update(alertRules)
+          .set({ state: "ok", pendingSince: null, healthySince: null, lastEvalStatus: "ok", lastEvaluatedAt: now })
+          .where(eq(alertRules.id, rule.id));
+        const resolved = await db
+          .update(incidents)
+          .set({ status: "resolved", resolvedAt: now, lastSeenAt: now })
+          .where(
+            and(
+              eq(incidents.workspaceId, rule.workspaceId),
+              eq(incidents.dedupKey, dedupKey),
+              inArray(incidents.status, ["open", "acknowledged"])
+            )
+          )
+          .returning();
+        for (const r of resolved) {
+          await db.insert(auditEvents).values({
+            workspaceId: rule.workspaceId,
+            actorType: "system",
+            actorUserId: null,
+            action: "incident.resolved",
+            resourceType: "incident",
+            resourceId: r.id,
+          });
+        }
+      } else {
+        await db
+          .update(alertRules)
+          .set({ state: "resolving", healthySince: healthyStart, lastEvalStatus: "ok", lastEvaluatedAt: now })
+          .where(eq(alertRules.id, rule.id));
+      }
+    } else {
+      await db
+        .update(alertRules)
+        .set({ state: "ok", pendingSince: null, healthySince: null, lastEvalStatus: "ok", lastEvaluatedAt: now })
+        .where(eq(alertRules.id, rule.id));
+    }
+  }
+}

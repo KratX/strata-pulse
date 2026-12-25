@@ -1,0 +1,97 @@
+name: stratapulse
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: stratapulse-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-stratapulse}
+      POSTGRES_USER: ${POSTGRES_USER:-stratapulse}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-stratapulse_dev}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-stratapulse} -d ${POSTGRES_DB:-stratapulse}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    mem_limit: 512m
+    networks:
+      - stratapulse_net
+
+  loki:
+    image: grafana/loki:3.4.2
+    container_name: stratapulse-loki
+    restart: unless-stopped
+    command: ["-config.file=/etc/loki/loki-config.yml"]
+    ports:
+      - "127.0.0.1:3100:3100"
+    volumes:
+      - ../telemetry/loki/loki-config.yml:/etc/loki/loki-config.yml:ro
+      - loki_data:/loki
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3100/ready | grep -q ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+    mem_limit: 512m
+    networks:
+      - stratapulse_net
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.120.0
+    container_name: stratapulse-otel
+    restart: unless-stopped
+    command: ["--config=/etc/otelcol-contrib/config.yaml"]
+    ports:
+      - "127.0.0.1:4317:4317"
+      - "127.0.0.1:4318:4318"
+      - "127.0.0.1:8888:8888"
+    volumes:
+      - ../telemetry/otel/config.yaml:/etc/otelcol-contrib/config.yaml:ro
+    depends_on:
+      loki:
+        condition: service_healthy
+    mem_limit: 256m
+    networks:
+      - stratapulse_net
+
+  prometheus:
+    image: prom/prometheus:v3.2.1
+    container_name: stratapulse-prometheus
+    restart: unless-stopped
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=7d"
+      - "--storage.tsdb.retention.size=1GB"
+      - "--web.enable-lifecycle"
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ../telemetry/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ../telemetry/prometheus/rules.yml:/etc/prometheus/rules.yml:ro
+      - prom_data:/prometheus
+    depends_on:
+      - otel-collector
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9090/-/ready >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    mem_limit: 512m
+    networks:
+      - stratapulse_net
+
+volumes:
+  pg_data:
+  loki_data:
+  prom_data:
+
+networks:
+  stratapulse_net:
+    driver: bridge
