@@ -98,7 +98,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <SessionContext.Provider value={{ user, refreshUser }}>
-      <div className="flex min-h-screen bg-[var(--paper)] text-[var(--ink)]">
+      <div className="flex min-h-screen overflow-x-clip bg-[var(--paper)] text-[var(--ink)]">
         <aside className="hidden w-60 shrink-0 flex-col border-r border-[var(--hairline)] bg-[#090e15] md:flex">
           <div className="flex h-14 items-center border-b border-[var(--hairline)] px-5">
             <Link href="/" className="text-[15px] font-semibold tracking-[-0.01em] text-[var(--ink)]">

@@ -119,7 +119,7 @@ export function LogExplorer({
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder="Filter logs (press /)..."
             aria-label="Filter logs"
-            className="w-52 rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400 focus:outline-none"
+            className="w-full rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400 focus:outline-none sm:w-52"
           />
           <select
             value={severityFilter}
@@ -171,16 +171,16 @@ export function LogExplorer({
           No log events match the current filters.
         </div>
       ) : (
-        <div className="max-h-72 overflow-auto font-mono text-xs">
-          <table className="w-full border-collapse text-left">
+        <div className="max-h-72 overflow-y-auto overflow-x-hidden font-mono text-xs">
+          <table className="w-full table-fixed border-collapse text-left">
             <thead className="sticky top-0 bg-slate-900/95 text-[10px] uppercase tracking-wider text-slate-500">
               <tr>
-                <th className="px-3 py-2">Time (UTC)</th>
-                <th className="px-2 py-2">Sev</th>
-                <th className="px-2 py-2">Service</th>
-                <th className="px-2 py-2">Region</th>
+                <th className="w-24 px-3 py-2">Time (UTC)</th>
+                <th className="w-16 px-2 py-2">Sev</th>
+                <th className="w-32 px-2 py-2">Service</th>
+                <th className="w-24 px-2 py-2">Region</th>
                 <th className="px-3 py-2">Message</th>
-                <th className="px-3 py-2 text-right">Lat</th>
+                <th className="w-16 px-3 py-2 text-right">Lat</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/60">
@@ -204,7 +204,9 @@ export function LogExplorer({
                       {entry.severity}
                     </span>
                   </td>
-                  <td className="whitespace-nowrap px-2 py-1.5 text-sky-300">{entry.service}</td>
+                  <td className="truncate px-2 py-1.5 text-sky-300" title={entry.service}>
+                    {entry.service}
+                  </td>
                   <td className="whitespace-nowrap px-2 py-1.5 text-slate-400">{entry.region}</td>
                   <td className="max-w-md truncate px-3 py-1.5 text-slate-200">
                     <HighlightedText text={entry.msg} query={search} />
@@ -248,7 +250,7 @@ export function LogExplorer({
               Close (Esc)
             </button>
           </div>
-          <pre className="mt-4 flex-1 overflow-auto rounded-lg border border-slate-800 bg-slate-900 p-4 font-mono text-xs text-emerald-200">
+          <pre className="mt-4 flex-1 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border border-slate-800 bg-slate-900 p-4 font-mono text-xs text-emerald-200">
             {selected ? JSON.stringify(selected, null, 2) : ""}
           </pre>
           <p className="mt-3 text-[11px] text-slate-500">

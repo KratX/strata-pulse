@@ -275,7 +275,7 @@ export default function SettingsPage() {
                 value={newKeyName}
                 onChange={(e) => setNewKeyName(e.target.value)}
                 placeholder="Key name (e.g. Production API)"
-                className="w-64 rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white"
+                className="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white sm:w-64"
               />
               <button
                 type="submit"
@@ -357,7 +357,7 @@ export default function SettingsPage() {
               value={memberEmail}
               onChange={(e) => setMemberEmail(e.target.value)}
               placeholder="teammate@company.com"
-              className="w-56 rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white"
+              className="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white sm:w-56"
             />
             <input
               type="password"

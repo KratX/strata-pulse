@@ -120,7 +120,7 @@ requests.post(
       </div>
       <pre
         key={tab}
-        className="sp-panel-open overflow-x-auto p-4 font-mono text-[11px] leading-relaxed text-sky-200"
+        className="sp-panel-open whitespace-pre-wrap break-all p-4 font-mono text-[11px] leading-relaxed text-sky-200 sm:break-words"
       >
         {snippets[tab]}
       </pre>

@@ -24,6 +24,7 @@
 
 html {
   scroll-behavior: smooth;
+  overflow-x: clip;
 }
 
 body {
@@ -32,6 +33,7 @@ body {
   font-family: "Instrument Sans", system-ui, -apple-system, sans-serif;
   font-feature-settings: "tnum" on, "lnum" on;
   -webkit-font-smoothing: antialiased;
+  overflow-x: clip;
 }
 
 /* Smooth defaults for interactive controls across the whole app */
@@ -150,6 +152,7 @@ tr {
 
 /* Always-mounted slide-over drawer with smooth open AND close */
 .sp-drawer-root {
+  overflow: hidden;
   pointer-events: none;
   visibility: hidden;
   transition: visibility 340ms ease;

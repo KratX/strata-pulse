@@ -30,12 +30,12 @@ export function RedactionComparison() {
   return (
     <div className="space-y-5">
       <div className="grid gap-4 md:grid-cols-2">
-        <div className="rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-5">
+        <div className="min-w-0 rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-5">
           <div className="flex items-center justify-between border-b border-[var(--hairline)] pb-3 text-sm">
             <span className="font-medium text-[var(--ink)]">Incoming log payload</span>
             <span className="text-xs text-[var(--ink-faint)]">Sample input</span>
           </div>
-          <pre className="mt-4 overflow-x-auto font-mono text-[13px] leading-6 text-[var(--ink-muted)]">
+          <pre className="mt-4 whitespace-pre-wrap break-words font-mono text-[13px] leading-6 text-[var(--ink-muted)]">
             {rawLines.map((line) => (
               <div
                 key={line.key}
@@ -51,12 +51,12 @@ export function RedactionComparison() {
           </pre>
         </div>
 
-        <div className="rounded-xl border border-[var(--hairline)] bg-[var(--surface-raised)] p-5">
+        <div className="min-w-0 rounded-xl border border-[var(--hairline)] bg-[var(--surface-raised)] p-5">
           <div className="flex items-center justify-between border-b border-[var(--hairline)] pb-3 text-sm">
             <span className="font-medium text-[var(--ink)]">Stored in Loki</span>
             <span className="text-xs text-[var(--ok)]">After collector pass</span>
           </div>
-          <pre className="mt-4 overflow-x-auto font-mono text-[13px] leading-6 text-[var(--ink-muted)]">
+          <pre className="mt-4 whitespace-pre-wrap break-words font-mono text-[13px] leading-6 text-[var(--ink-muted)]">
             {storedLines.map((line) => (
               <div
                 key={line.key}
@@ -339,7 +339,7 @@ requests.post(
       </div>
       <pre
         key={lang}
-        className="sp-panel-open overflow-x-auto p-5 font-mono text-[12.5px] leading-6 text-[#c7dae6]"
+        className="sp-panel-open whitespace-pre-wrap break-all p-5 font-mono text-[12.5px] leading-6 text-[#c7dae6] sm:break-words"
       >
         {codeByLang[lang]}
       </pre>

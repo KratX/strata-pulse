@@ -45,7 +45,7 @@ export default function DocsPage() {
               <code className="text-[var(--ink)]">workspace_id</code> using your API key so tenants
               cannot write into another workspace.
             </p>
-            <pre className="overflow-x-auto rounded-xl border border-[var(--hairline)] bg-[#080d14] p-5 font-mono text-[12.5px] leading-6 text-[#c7dae6]">
+            <pre className="whitespace-pre-wrap break-all rounded-xl border border-[var(--hairline)] bg-[#080d14] p-5 font-mono text-[12.5px] leading-6 text-[#c7dae6] sm:break-words">
 {`POST https://strata-pulse-mu.vercel.app/api/ingest/logs
 Authorization: Bearer sp_live_YOUR_KEY
 Content-Type: application/json

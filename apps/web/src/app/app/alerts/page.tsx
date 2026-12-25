@@ -141,7 +141,7 @@ export default function AlertsPage() {
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="Rule name"
-              className="w-56 rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white"
+              className="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white sm:w-56"
             />
             <select
               value={serviceId}

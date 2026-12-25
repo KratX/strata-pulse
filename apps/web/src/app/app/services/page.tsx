@@ -272,7 +272,7 @@ export default function ServicesPage() {
                 value={probeEndpoint}
                 placeholder="https://yoursite.com"
                 onChange={(e) => setProbeEndpoint(e.target.value)}
-                className="w-72 rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5 font-mono text-xs normal-case text-white placeholder:text-slate-500"
+                className="w-full max-w-xs rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5 font-mono text-xs normal-case text-white placeholder:text-slate-500"
               />
             </label>
             <label className="flex flex-col gap-1 text-[10px] uppercase tracking-wider text-slate-500">
