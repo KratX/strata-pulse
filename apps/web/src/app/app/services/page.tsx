@@ -32,7 +32,7 @@ export default function ServicesPage() {
   const [probeServiceId, setProbeServiceId] = useState("");
   const [probeRegion, setProbeRegion] = useState<Region>("us-east");
   const [probeEndpoint, setProbeEndpoint] = useState("https://example.com/health");
-  const [probeTimeout, setProbeTimeout] = useState(1500);
+  const [probeTimeout, setProbeTimeout] = useState(3000);
 
   const load = useCallback(async () => {
     const [sRes, pRes] = await Promise.all([
@@ -241,7 +241,7 @@ export default function ServicesPage() {
       <section className="rounded-xl border border-slate-800 bg-slate-950/70 p-5">
         <h2 className="text-base font-semibold text-white">Regional HTTP Probes ({probes.length})</h2>
         {isAdmin && services.length > 0 ? (
-          <form onSubmit={(e) => void createProbe(e)} className="mt-4 flex flex-wrap gap-2">
+          <form onSubmit={(e) => void createProbe(e)} className="mt-4 flex flex-wrap items-end gap-2">
             <select
               value={probeServiceId}
               onChange={(e) => setProbeServiceId(e.target.value)}
@@ -264,22 +264,28 @@ export default function ServicesPage() {
                 </option>
               ))}
             </select>
-            <input
-              type="url"
-              required
-              value={probeEndpoint}
-              onChange={(e) => setProbeEndpoint(e.target.value)}
-              className="w-72 rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5 font-mono text-xs text-white"
-            />
-            <input
-              type="number"
-              min={200}
-              max={10000}
-              value={probeTimeout}
-              onChange={(e) => setProbeTimeout(Number(e.target.value))}
-              className="w-24 rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-xs text-white"
-              title="Timeout ms"
-            />
+            <label className="flex flex-col gap-1 text-[10px] uppercase tracking-wider text-slate-500">
+              Endpoint URL
+              <input
+                type="url"
+                required
+                value={probeEndpoint}
+                onChange={(e) => setProbeEndpoint(e.target.value)}
+                className="w-72 rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5 font-mono text-xs normal-case text-white"
+              />
+            </label>
+            <label className="flex flex-col gap-1 text-[10px] uppercase tracking-wider text-slate-500">
+              Timeout (ms)
+              <input
+                type="number"
+                min={500}
+                max={5000}
+                step={250}
+                value={probeTimeout}
+                onChange={(e) => setProbeTimeout(Number(e.target.value))}
+                className="w-28 rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-xs text-white"
+              />
+            </label>
             <button
               type="submit"
               className="rounded-md bg-sky-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-sky-400"
