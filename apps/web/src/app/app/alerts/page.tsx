@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Incident, ServiceSummary } from "@stratapulse/contracts";
 import { useWorkspaceSession } from "@/components/AppShell";
+import { workspaceCache } from "@/lib/workspace-cache";
 
 interface AlertRuleRow {
   id: string;
@@ -25,19 +26,32 @@ export default function AlertsPage() {
   const isAdmin = user.role === "admin";
   const canAck = user.role === "admin" || user.role === "operator";
 
-  const [rules, setRules] = useState<AlertRuleRow[]>([]);
-  const [incidents, setIncidents] = useState<Incident[]>([]);
-  const [services, setServices] = useState<ServiceSummary[]>([]);
+  const initialServices =
+    workspaceCache.alertsPage?.services ?? workspaceCache.console?.services ?? [];
+  const [rules, setRules] = useState<AlertRuleRow[]>(
+    (workspaceCache.alertsPage?.rules as AlertRuleRow[]) ?? []
+  );
+  const [incidents, setIncidents] = useState<Incident[]>(
+    workspaceCache.alertsPage?.incidents ?? []
+  );
+  const [services, setServices] = useState<ServiceSummary[]>(initialServices);
   const [statusFilter, setStatusFilter] = useState<"" | "open" | "acknowledged" | "resolved">("");
   const [notice, setNotice] = useState<string | null>(null);
 
   // Create rule state
   const [name, setName] = useState("");
-  const [serviceId, setServiceId] = useState("");
+  const [serviceId, setServiceId] = useState(initialServices[0]?.id ?? "");
   const [metric, setMetric] = useState("probe_availability");
   const [operator, setOperator] = useState("lt");
   const [threshold, setThreshold] = useState(0.8);
   const [severity, setSeverity] = useState<"warning" | "critical">("critical");
+
+  const rulesRef = useRef<AlertRuleRow[]>(rules);
+  const incidentsRef = useRef<Incident[]>(incidents);
+  const servicesRef = useRef<ServiceSummary[]>(services);
+  rulesRef.current = rules;
+  incidentsRef.current = incidents;
+  servicesRef.current = services;
 
   const load = useCallback(async () => {
     const incQs = statusFilter ? `?status=${statusFilter}&limit=50` : "?limit=50";
@@ -46,14 +60,28 @@ export default function AlertsPage() {
       fetch(`/api/incidents${incQs}`, { credentials: "include" }),
       fetch("/api/services", { credentials: "include" }),
     ]);
-    if (rRes.ok) setRules(((await rRes.json()) as { rules: AlertRuleRow[] }).rules);
-    if (iRes.ok) setIncidents(((await iRes.json()) as { incidents: Incident[] }).incidents);
-    if (sRes.ok) {
-      const svcs = ((await sRes.json()) as { services: ServiceSummary[] }).services;
-      setServices(svcs);
-      if (!serviceId && svcs[0]) setServiceId(svcs[0].id);
+    let nextRules = rulesRef.current;
+    let nextIncidents = incidentsRef.current;
+    let nextServices = servicesRef.current;
+    if (rRes.ok) {
+      nextRules = ((await rRes.json()) as { rules: AlertRuleRow[] }).rules;
+      setRules(nextRules);
     }
-  }, [statusFilter, serviceId]);
+    if (iRes.ok) {
+      nextIncidents = ((await iRes.json()) as { incidents: Incident[] }).incidents;
+      setIncidents(nextIncidents);
+    }
+    if (sRes.ok) {
+      nextServices = ((await sRes.json()) as { services: ServiceSummary[] }).services;
+      setServices(nextServices);
+      setServiceId((prev) => prev || nextServices[0]?.id || "");
+    }
+    workspaceCache.alertsPage = {
+      rules: nextRules,
+      incidents: nextIncidents,
+      services: nextServices,
+    };
+  }, [statusFilter]);
 
   useEffect(() => {
     void load();
@@ -117,7 +145,7 @@ export default function AlertsPage() {
   }
 
   return (
-    <div className="mx-auto max-w-6xl space-y-8 p-6">
+    <div className="mx-auto max-w-6xl min-w-0 space-y-8 overflow-x-hidden p-4 sm:p-6">
       <div>
         <h1 className="text-2xl font-semibold text-white">Alerts &amp; Incidents</h1>
         <p className="mt-1 text-sm text-slate-400">
@@ -146,7 +174,7 @@ export default function AlertsPage() {
             <select
               value={serviceId}
               onChange={(e) => setServiceId(e.target.value)}
-              className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-white"
+              className="max-w-xs truncate rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-white"
             >
               {services.map((s) => (
                 <option key={s.id} value={s.id}>
@@ -310,7 +338,7 @@ export default function AlertsPage() {
                         {inc.status}
                       </span>
                     </td>
-                    <td className="py-2.5 pr-3 text-slate-100">{inc.summary}</td>
+                    <td className="break-words py-2.5 pr-3 text-slate-100">{inc.summary}</td>
                     <td className="whitespace-nowrap py-2.5 pr-3 font-mono text-slate-400">
                       {new Date(inc.startedAt).toLocaleString()}
                     </td>

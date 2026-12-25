@@ -54,7 +54,8 @@ export function UPlotChart({
     const el = containerRef.current;
     if (!el) return;
 
-    const width = Math.max(240, el.clientWidth);
+    const measureWidth = (raw: number) => (raw > 0 ? Math.max(120, Math.floor(raw)) : 240);
+    const width = measureWidth(el.getBoundingClientRect().width || el.clientWidth);
     const opts: uPlot.Options = {
       width,
       height,
@@ -100,8 +101,10 @@ export function UPlotChart({
     const observer = new ResizeObserver((entries) => {
       const entry = entries[0];
       if (!entry || !plotRef.current) return;
-      const nextWidth = Math.max(240, Math.floor(entry.contentRect.width));
-      plotRef.current.setSize({ width: nextWidth, height });
+      const nextWidth = measureWidth(entry.contentRect.width);
+      if (nextWidth !== plotRef.current.width) {
+        plotRef.current.setSize({ width: nextWidth, height });
+      }
     });
     observer.observe(el);
 
@@ -114,8 +117,11 @@ export function UPlotChart({
   }, [height, yUnit, series]);
 
   return (
-    <div className="relative w-full">
-      <div ref={containerRef} className={hasPoints ? "w-full" : "w-full opacity-25"} />
+    <div className="relative w-full min-w-0 overflow-hidden">
+      <div
+        ref={containerRef}
+        className={hasPoints ? "w-full min-w-0 overflow-hidden" : "w-full min-w-0 overflow-hidden opacity-25"}
+      />
       {!hasPoints ? (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
           <span className="rounded border border-slate-700/80 bg-slate-900/90 px-3 py-1 text-xs text-slate-400">

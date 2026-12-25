@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { createContext, useContext, useEffect, useState } from "react";
 import type { SessionUser } from "@stratapulse/contracts";
+import { clearWorkspaceCache } from "@/lib/workspace-cache";
 
 interface SessionContextValue {
   user: SessionUser;
@@ -53,6 +54,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       credentials: "include",
       headers: { "X-CSRF-Token": user.csrfToken },
     });
+    clearWorkspaceCache();
     setUser(null);
     router.push("/");
   }
@@ -60,6 +62,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   async function enterDemo() {
     const res = await fetch("/api/auth/demo", { method: "POST", credentials: "include" });
     if (res.ok) {
+      clearWorkspaceCache();
       const data = (await res.json()) as { user: SessionUser };
       setUser(data.user);
     }
@@ -152,28 +155,32 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </aside>
 
         <div className="flex min-w-0 flex-1 flex-col">
-          <div className="flex items-center justify-between border-b border-[var(--hairline)] bg-[#090e15] px-4 py-2.5 md:hidden">
-            <Link href="/app" className="text-sm font-semibold text-[var(--ink)]">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--hairline)] bg-[#090e15] px-4 py-2.5 md:hidden">
+            <Link href="/app" className="shrink-0 text-sm font-semibold text-[var(--ink)]">
               StrataPulse
             </Link>
-            <div className="flex gap-2 text-xs">
-              {NAV_ITEMS.map((item) => (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  className={`rounded px-2 py-1 ${
-                    pathname === item.href
-                      ? "bg-[var(--surface-raised)] text-[var(--ink)]"
-                      : "text-[var(--ink-muted)]"
-                  }`}
-                >
-                  {item.label.split(" ")[0]}
-                </Link>
-              ))}
+            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+              {NAV_ITEMS.map((item) => {
+                const active =
+                  item.href === "/app" ? pathname === "/app" : pathname.startsWith(item.href);
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    className={`rounded px-2 py-1 ${
+                      active
+                        ? "bg-[var(--surface-raised)] text-[var(--ink)]"
+                        : "text-[var(--ink-muted)]"
+                    }`}
+                  >
+                    {item.label.split(" ")[0]}
+                  </Link>
+                );
+              })}
             </div>
           </div>
 
-          <div key={pathname} className="sp-panel-open min-w-0 flex-1">
+          <div key={pathname} className="sp-panel-open min-w-0 flex-1 overflow-x-clip">
             {children}
           </div>
         </div>

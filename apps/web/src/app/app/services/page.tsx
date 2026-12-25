@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { REGIONS, type Region, type ServiceSummary } from "@stratapulse/contracts";
 import { useWorkspaceSession } from "@/components/AppShell";
+import { workspaceCache } from "@/lib/workspace-cache";
 
 interface ProbeRow {
   id: string;
@@ -19,8 +20,12 @@ export default function ServicesPage() {
   const { user } = useWorkspaceSession();
   const isAdmin = user.role === "admin";
 
-  const [services, setServices] = useState<ServiceSummary[]>([]);
-  const [probes, setProbes] = useState<ProbeRow[]>([]);
+  const initialServices =
+    workspaceCache.servicesPage?.services ?? workspaceCache.console?.services ?? [];
+  const [services, setServices] = useState<ServiceSummary[]>(initialServices);
+  const [probes, setProbes] = useState<ProbeRow[]>(
+    (workspaceCache.servicesPage?.probes as ProbeRow[]) ?? []
+  );
   const [notice, setNotice] = useState<string | null>(null);
 
   // Create service form
@@ -29,26 +34,36 @@ export default function ServicesPage() {
   const [svcEnv, setSvcEnv] = useState<"prod" | "staging">("prod");
 
   // Create probe form
-  const [probeServiceId, setProbeServiceId] = useState("");
+  const [probeServiceId, setProbeServiceId] = useState(initialServices[0]?.id ?? "");
   const [probeRegion, setProbeRegion] = useState<Region>("us-east");
   const [probeEndpoint, setProbeEndpoint] = useState("");
   const [probeTimeout, setProbeTimeout] = useState(3000);
+
+  const servicesRef = useRef<ServiceSummary[]>(services);
+  const probesRef = useRef<ProbeRow[]>(probes);
+  servicesRef.current = services;
+  probesRef.current = probes;
 
   const load = useCallback(async () => {
     const [sRes, pRes] = await Promise.all([
       fetch("/api/services", { credentials: "include" }),
       fetch("/api/probes", { credentials: "include" }),
     ]);
+    let nextServices = servicesRef.current;
+    let nextProbes = probesRef.current;
     if (sRes.ok) {
       const data = (await sRes.json()) as { services: ServiceSummary[] };
+      nextServices = data.services;
       setServices(data.services);
-      if (!probeServiceId && data.services[0]) setProbeServiceId(data.services[0].id);
+      setProbeServiceId((prev) => prev || data.services[0]?.id || "");
     }
     if (pRes.ok) {
       const data = (await pRes.json()) as { probes: ProbeRow[] };
+      nextProbes = data.probes;
       setProbes(data.probes);
     }
-  }, [probeServiceId]);
+    workspaceCache.servicesPage = { services: nextServices, probes: nextProbes };
+  }, []);
 
   useEffect(() => {
     void load();
@@ -132,7 +147,7 @@ export default function ServicesPage() {
   const serviceNameById = new Map(services.map((s) => [s.id, s.name]));
 
   return (
-    <div className="mx-auto max-w-6xl space-y-8 p-6">
+    <div className="mx-auto max-w-6xl min-w-0 space-y-8 overflow-x-hidden p-4 sm:p-6">
       <div>
         <h1 className="text-2xl font-semibold text-white">Services &amp; Regional Probes</h1>
         <p className="mt-1 text-sm text-slate-400">
@@ -245,7 +260,7 @@ export default function ServicesPage() {
             <select
               value={probeServiceId}
               onChange={(e) => setProbeServiceId(e.target.value)}
-              className="rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+              className="max-w-xs truncate rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
             >
               {services.map((s) => (
                 <option key={s.id} value={s.id}>
@@ -322,7 +337,9 @@ export default function ServicesPage() {
                       {serviceNameById.get(p.serviceId) ?? p.serviceId.slice(0, 8)}
                     </td>
                     <td className="py-2.5 pr-3 font-mono text-slate-300">{p.region}</td>
-                    <td className="py-2.5 pr-3 font-mono text-sky-300">{p.endpoint}</td>
+                    <td className="max-w-[260px] break-all py-2.5 pr-3 font-mono text-sky-300" title={p.endpoint}>
+                      {p.endpoint}
+                    </td>
                     <td className="py-2.5 pr-3 font-mono text-slate-400">{p.timeoutMs}ms</td>
                     <td className="py-2.5 pr-3">
                       <span

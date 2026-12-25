@@ -95,8 +95,8 @@ export function LogExplorer({
   }, [logs, search, severityFilter]);
 
   return (
-    <section className="flex flex-col rounded-xl border border-slate-800/90 bg-slate-950/70">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 px-4 py-3">
+    <section className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-slate-800/90 bg-slate-950/70">
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 border-b border-slate-800 px-4 py-3">
         <div className="flex items-center gap-2.5">
           <h2 className="text-sm font-medium text-[var(--ink)]">Structured logs</h2>
           <span className="font-mono text-xs text-[var(--ink-faint)]">
@@ -144,8 +144,8 @@ export function LogExplorer({
       </div>
 
       {drilldownBanner ? (
-        <div className="flex items-center justify-between border-b border-sky-500/30 bg-sky-500/10 px-4 py-2 text-xs text-sky-200">
-          <span>{drilldownBanner}</span>
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-b border-sky-500/30 bg-sky-500/10 px-4 py-2 text-xs text-sky-200">
+          <span className="min-w-0 break-words">{drilldownBanner}</span>
           <button
             type="button"
             onClick={onResumeLive}
@@ -171,16 +171,16 @@ export function LogExplorer({
           No log events match the current filters.
         </div>
       ) : (
-        <div className="max-h-72 overflow-y-auto overflow-x-hidden font-mono text-xs">
+        <div className="max-h-72 min-w-0 overflow-y-auto overflow-x-hidden font-mono text-xs">
           <table className="w-full table-fixed border-collapse text-left">
             <thead className="sticky top-0 bg-slate-900/95 text-[10px] uppercase tracking-wider text-slate-500">
               <tr>
-                <th className="w-24 px-3 py-2">Time (UTC)</th>
-                <th className="w-16 px-2 py-2">Sev</th>
-                <th className="w-32 px-2 py-2">Service</th>
-                <th className="w-24 px-2 py-2">Region</th>
-                <th className="px-3 py-2">Message</th>
-                <th className="w-16 px-3 py-2 text-right">Lat</th>
+                <th className="w-20 px-2.5 py-2 sm:w-24 sm:px-3">Time</th>
+                <th className="w-14 px-1.5 py-2 sm:w-16 sm:px-2">Sev</th>
+                <th className="hidden w-28 px-2 py-2 sm:table-cell md:w-32">Service</th>
+                <th className="hidden w-24 px-2 py-2 md:table-cell">Region</th>
+                <th className="px-2.5 py-2 sm:px-3">Message</th>
+                <th className="w-14 px-2 py-2 text-right sm:w-16 sm:px-3">Lat</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/60">
@@ -194,24 +194,26 @@ export function LogExplorer({
                   }}
                   className="cursor-pointer hover:bg-slate-800/50 focus:bg-slate-800/60 focus:outline-none"
                 >
-                  <td className="whitespace-nowrap px-3 py-1.5 text-slate-400">
+                  <td className="truncate whitespace-nowrap px-2.5 py-1.5 text-slate-400 sm:px-3">
                     {entry.ts.slice(11, 23)}
                   </td>
-                  <td className="px-2 py-1.5">
+                  <td className="overflow-hidden px-1.5 py-1.5 sm:px-2">
                     <span
                       className={`inline-block rounded border px-1.5 py-0.5 text-[10px] font-semibold uppercase ${SEV_STYLES[entry.severity]}`}
                     >
                       {entry.severity}
                     </span>
                   </td>
-                  <td className="truncate px-2 py-1.5 text-sky-300" title={entry.service}>
+                  <td className="hidden truncate px-2 py-1.5 text-sky-300 sm:table-cell" title={entry.service}>
                     {entry.service}
                   </td>
-                  <td className="whitespace-nowrap px-2 py-1.5 text-slate-400">{entry.region}</td>
-                  <td className="max-w-md truncate px-3 py-1.5 text-slate-200">
+                  <td className="hidden truncate whitespace-nowrap px-2 py-1.5 text-slate-400 md:table-cell">
+                    {entry.region}
+                  </td>
+                  <td className="truncate px-2.5 py-1.5 text-slate-200 sm:px-3">
                     <HighlightedText text={entry.msg} query={search} />
                   </td>
-                  <td className="whitespace-nowrap px-3 py-1.5 text-right text-slate-400">
+                  <td className="truncate whitespace-nowrap px-2 py-1.5 text-right text-slate-400 sm:px-3">
                     {entry.duration_ms !== undefined ? `${entry.duration_ms}ms` : "—"}
                   </td>
                 </tr>
@@ -234,7 +236,7 @@ export function LogExplorer({
           onClick={() => setSelected(null)}
         />
         <div
-          className="sp-drawer-sheet relative flex h-full w-full max-w-lg flex-col border-l border-[var(--hairline-strong)] bg-[#090e15] p-6 shadow-2xl"
+          className="sp-drawer-sheet relative flex h-full w-full max-w-lg flex-col overflow-x-hidden border-l border-[var(--hairline-strong)] bg-[#090e15] p-6 shadow-2xl"
           onClick={(e) => e.stopPropagation()}
         >
           <div className="flex items-center justify-between border-b border-slate-800 pb-4">
@@ -250,7 +252,7 @@ export function LogExplorer({
               Close (Esc)
             </button>
           </div>
-          <pre className="mt-4 flex-1 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border border-slate-800 bg-slate-900 p-4 font-mono text-xs text-emerald-200">
+          <pre className="mt-4 flex-1 overflow-y-auto overflow-x-hidden whitespace-pre-wrap break-all rounded-lg border border-slate-800 bg-slate-900 p-4 font-mono text-xs text-emerald-200 sm:break-words">
             {selected ? JSON.stringify(selected, null, 2) : ""}
           </pre>
           <p className="mt-3 text-[11px] text-slate-500">

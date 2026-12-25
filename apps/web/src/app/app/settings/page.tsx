@@ -1,9 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { FREE_TIER_QUOTAS, WorkspaceRole } from "@stratapulse/contracts";
 import { useWorkspaceSession } from "@/components/AppShell";
 import { IntegrationSnippets } from "@/components/IntegrationSnippets";
+import { workspaceCache } from "@/lib/workspace-cache";
 
 interface WorkspaceInfo {
   workspace: { id: string; name: string; slug: string; isDemo: boolean } | null;
@@ -35,14 +36,14 @@ interface AuditRow {
   createdAt: string;
 }
 
-function QuotaBar({ label, used, max }: { label: string; used: number; max: number }) {
-  const pct = Math.min(100, Math.round((used / max) * 100));
+function QuotaBar({ label, used, max }: { label: string; used: number | null; max: number | null }) {
+  const pct = used !== null && max ? Math.min(100, Math.round((used / max) * 100)) : 0;
   return (
     <div className="rounded-lg border border-slate-800 bg-slate-900/60 p-3">
       <div className="flex items-center justify-between text-xs">
         <span className="text-slate-400">{label}</span>
         <span className="font-mono text-slate-200">
-          {used} / {max}
+          {used !== null && max !== null ? `${used} / ${max}` : "— / —"}
         </span>
       </div>
       <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-800">
@@ -59,12 +60,17 @@ export default function SettingsPage() {
   const { user, refreshUser } = useWorkspaceSession();
   const isAdmin = user.role === "admin";
   const canSendSample = user.role === "admin" || user.role === "operator";
+  const cached = workspaceCache.settingsPage;
 
-  const [wsInfo, setWsInfo] = useState<WorkspaceInfo | null>(null);
-  const [wsName, setWsName] = useState(user.workspaceName);
-  const [keys, setKeys] = useState<ApiKeyRow[]>([]);
-  const [members, setMembers] = useState<MemberRow[]>([]);
-  const [audits, setAudits] = useState<AuditRow[]>([]);
+  const [wsInfo, setWsInfo] = useState<WorkspaceInfo | null>(
+    (cached?.wsInfo as WorkspaceInfo | null) ?? null
+  );
+  const [wsName, setWsName] = useState(
+    (cached?.wsInfo as WorkspaceInfo | null)?.workspace?.name ?? user.workspaceName
+  );
+  const [keys, setKeys] = useState<ApiKeyRow[]>((cached?.keys as ApiKeyRow[]) ?? []);
+  const [members, setMembers] = useState<MemberRow[]>((cached?.members as MemberRow[]) ?? []);
+  const [audits, setAudits] = useState<AuditRow[]>((cached?.audits as AuditRow[]) ?? []);
   const [newKeyName, setNewKeyName] = useState("");
   const [createdPlaintext, setCreatedPlaintext] = useState<string | null>(null);
   const [memberEmail, setMemberEmail] = useState("");
@@ -72,26 +78,56 @@ export default function SettingsPage() {
   const [memberRole, setMemberRole] = useState<WorkspaceRole>("operator");
   const [notice, setNotice] = useState<string | null>(null);
 
+  const wsInfoRef = useRef<WorkspaceInfo | null>(wsInfo);
+  const keysRef = useRef<ApiKeyRow[]>(keys);
+  const membersRef = useRef<MemberRow[]>(members);
+  const auditsRef = useRef<AuditRow[]>(audits);
+  wsInfoRef.current = wsInfo;
+  keysRef.current = keys;
+  membersRef.current = members;
+  auditsRef.current = audits;
+
   const load = useCallback(async () => {
     const [wRes, mRes] = await Promise.all([
       fetch("/api/workspace", { credentials: "include" }),
       fetch("/api/members", { credentials: "include" }),
     ]);
+    let nextWsInfo = wsInfoRef.current;
+    let nextMembers = membersRef.current;
+    let nextKeys = keysRef.current;
+    let nextAudits = auditsRef.current;
+
     if (wRes.ok) {
       const data = (await wRes.json()) as WorkspaceInfo;
+      nextWsInfo = data;
       setWsInfo(data);
       if (data.workspace) setWsName(data.workspace.name);
     }
-    if (mRes.ok) setMembers(((await mRes.json()) as { members: MemberRow[] }).members);
+    if (mRes.ok) {
+      nextMembers = ((await mRes.json()) as { members: MemberRow[] }).members;
+      setMembers(nextMembers);
+    }
 
     if (canSendSample) {
       const kRes = await fetch("/api/api-keys", { credentials: "include" });
-      if (kRes.ok) setKeys(((await kRes.json()) as { apiKeys: ApiKeyRow[] }).apiKeys);
+      if (kRes.ok) {
+        nextKeys = ((await kRes.json()) as { apiKeys: ApiKeyRow[] }).apiKeys;
+        setKeys(nextKeys);
+      }
     }
     if (isAdmin) {
       const aRes = await fetch("/api/audit-events?limit=30", { credentials: "include" });
-      if (aRes.ok) setAudits(((await aRes.json()) as { events: AuditRow[] }).events);
+      if (aRes.ok) {
+        nextAudits = ((await aRes.json()) as { events: AuditRow[] }).events;
+        setAudits(nextAudits);
+      }
     }
+    workspaceCache.settingsPage = {
+      wsInfo: nextWsInfo,
+      keys: nextKeys,
+      members: nextMembers,
+      audits: nextAudits,
+    };
   }, [canSendSample, isAdmin]);
 
   useEffect(() => {
@@ -196,7 +232,7 @@ export default function SettingsPage() {
   }
 
   return (
-    <div className="mx-auto max-w-6xl space-y-8 p-6">
+    <div className="mx-auto max-w-6xl min-w-0 space-y-8 overflow-x-hidden p-4 sm:p-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold text-white">Workspace Settings &amp; API Keys</h1>
@@ -223,39 +259,53 @@ export default function SettingsPage() {
       ) : null}
 
       {/* PLAN QUOTAS */}
-      {wsInfo ? (
-        <section className="rounded-xl border border-slate-800 bg-slate-950/70 p-5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="text-base font-semibold text-white">Free Forever Usage</h2>
-            {isAdmin ? (
-              <form onSubmit={(e) => void renameWorkspace(e)} className="flex gap-2">
-                <input
-                  value={wsName}
-                  onChange={(e) => setWsName(e.target.value)}
-                  className="rounded-md border border-slate-700 bg-slate-900 px-3 py-1 text-xs text-white"
-                />
-                <button
-                  type="submit"
-                  className="rounded-md border border-slate-700 bg-slate-800 px-3 py-1 text-xs text-white hover:bg-slate-700"
-                >
-                  Rename
-                </button>
-              </form>
-            ) : null}
-          </div>
-          <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-            <QuotaBar label="Services" used={wsInfo.usage.services} max={wsInfo.plan.maxServices} />
-            <QuotaBar label="Probes" used={wsInfo.usage.probes} max={wsInfo.plan.maxProbes} />
-            <QuotaBar
-              label="Alert Rules"
-              used={wsInfo.usage.alertRules}
-              max={wsInfo.plan.maxAlertRules}
-            />
-            <QuotaBar label="API Keys" used={wsInfo.usage.apiKeys} max={wsInfo.plan.maxApiKeys} />
-            <QuotaBar label="Members" used={wsInfo.usage.members} max={wsInfo.plan.maxMembers} />
-          </div>
-        </section>
-      ) : null}
+      <section className="rounded-xl border border-slate-800 bg-slate-950/70 p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-base font-semibold text-white">Free Forever Usage</h2>
+          {isAdmin ? (
+            <form onSubmit={(e) => void renameWorkspace(e)} className="flex flex-wrap gap-2">
+              <input
+                value={wsName}
+                onChange={(e) => setWsName(e.target.value)}
+                className="rounded-md border border-slate-700 bg-slate-900 px-3 py-1 text-xs text-white"
+              />
+              <button
+                type="submit"
+                className="rounded-md border border-slate-700 bg-slate-800 px-3 py-1 text-xs text-white hover:bg-slate-700"
+              >
+                Rename
+              </button>
+            </form>
+          ) : null}
+        </div>
+        <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+          <QuotaBar
+            label="Services"
+            used={wsInfo?.usage.services ?? null}
+            max={wsInfo?.plan.maxServices ?? null}
+          />
+          <QuotaBar
+            label="Probes"
+            used={wsInfo?.usage.probes ?? null}
+            max={wsInfo?.plan.maxProbes ?? null}
+          />
+          <QuotaBar
+            label="Alert Rules"
+            used={wsInfo?.usage.alertRules ?? null}
+            max={wsInfo?.plan.maxAlertRules ?? null}
+          />
+          <QuotaBar
+            label="API Keys"
+            used={wsInfo?.usage.apiKeys ?? null}
+            max={wsInfo?.plan.maxApiKeys ?? null}
+          />
+          <QuotaBar
+            label="Members"
+            used={wsInfo?.usage.members ?? null}
+            max={wsInfo?.plan.maxMembers ?? null}
+          />
+        </div>
+      </section>
 
       {/* API KEYS */}
       {canSendSample ? (
@@ -269,7 +319,7 @@ export default function SettingsPage() {
           </p>
 
           {isAdmin ? (
-            <form onSubmit={(e) => void createKey(e)} className="mt-4 flex gap-2">
+            <form onSubmit={(e) => void createKey(e)} className="mt-4 flex flex-wrap gap-2">
               <input
                 required
                 value={newKeyName}
@@ -364,7 +414,7 @@ export default function SettingsPage() {
               value={memberPass}
               onChange={(e) => setMemberPass(e.target.value)}
               placeholder="Temp password (new users)"
-              className="w-48 rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white"
+              className="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white sm:w-48"
             />
             <select
               value={memberRole}

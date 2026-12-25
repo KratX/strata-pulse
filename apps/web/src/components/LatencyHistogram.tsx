@@ -24,12 +24,12 @@ export function LatencyHistogram({ buckets, onSelectBucket }: LatencyHistogramPr
   }
 
   return (
-    <div className="flex flex-col gap-1.5">
-      <div className="flex items-center justify-between text-[11px] text-slate-400">
-        <span>Snapshot Latency Distribution (click bucket to inspect logs)</span>
+    <div className="flex min-w-0 flex-col gap-1.5 overflow-hidden">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+        <span>Snapshot latency distribution (click bucket to inspect logs)</span>
         <span className="font-mono text-slate-500">{total.toLocaleString()} samples</span>
       </div>
-      <div className="flex h-16 items-end gap-1">
+      <div className="grid h-16 w-full min-w-0 grid-cols-11 items-end gap-0.5 sm:gap-1">
         {buckets.map((b) => {
           const pct = Math.max(4, Math.round((b.count / max) * 100));
           const isTail = b.le === "1" || b.le === "2.5" || b.le === "5" || b.le === "+Inf";
@@ -39,7 +39,7 @@ export function LatencyHistogram({ buckets, onSelectBucket }: LatencyHistogramPr
               type="button"
               onClick={() => onSelectBucket?.(b)}
               title={`${b.label}: ${b.count.toLocaleString()} requests`}
-              className="group flex flex-1 flex-col items-center gap-1 focus:outline-none focus:ring-1 focus:ring-sky-400"
+              className="group flex min-w-0 flex-col items-center gap-1 focus:outline-none focus:ring-1 focus:ring-sky-400"
             >
               <div className="flex h-12 w-full items-end">
                 <div
@@ -51,7 +51,7 @@ export function LatencyHistogram({ buckets, onSelectBucket }: LatencyHistogramPr
                   style={{ height: `${b.count === 0 ? 3 : pct}%` }}
                 />
               </div>
-              <span className="font-mono text-[10px] text-slate-500 group-hover:text-slate-200">
+              <span className="w-full truncate text-center font-mono text-[9px] text-slate-500 group-hover:text-slate-200 sm:text-[10px]">
                 {b.label}
               </span>
             </button>

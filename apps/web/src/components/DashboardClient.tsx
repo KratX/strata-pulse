@@ -11,10 +11,11 @@ import {
   type PipelineHealth,
   type Region,
   type ServiceSummary,
-  type SessionUser,
   type Severity,
   type TimeRange,
 } from "@stratapulse/contracts";
+import { useWorkspaceSession } from "./AppShell";
+import { workspaceCache } from "@/lib/workspace-cache";
 import { UPlotChart, type UPlotSeriesConfig } from "./UPlotChart";
 import { LatencyHistogram, type HistogramBucket } from "./LatencyHistogram";
 import { LogExplorer } from "./LogExplorer";
@@ -47,11 +48,8 @@ function alignSeries(primary: Point[], ...others: Point[][]): uPlot.AlignedData 
 }
 
 export function DashboardClient() {
-  const [user, setUser] = useState<SessionUser | null>(null);
-  const [authChecked, setAuthChecked] = useState(false);
-  const [email, setEmail] = useState("admin@stratapulse.local");
-  const [password, setPassword] = useState("");
-  const [authError, setAuthError] = useState<string | null>(null);
+  const { user } = useWorkspaceSession();
+  const cached = workspaceCache.console;
 
   // URL-synced filters
   const [environment, setEnvironment] = useState<Environment>("prod");
@@ -61,19 +59,19 @@ export function DashboardClient() {
   const [severityFilter, setSeverityFilter] = useState<Severity | "">("");
   const [logSearch, setLogSearch] = useState("");
 
-  // Live telemetry state
-  const [services, setServices] = useState<ServiceSummary[]>([]);
-  const [incidents, setIncidents] = useState<Incident[]>([]);
-  const [p50, setP50] = useState<Point[]>([]);
-  const [p95, setP95] = useState<Point[]>([]);
-  const [p99, setP99] = useState<Point[]>([]);
-  const [rps, setRps] = useState<Point[]>([]);
-  const [errRate, setErrRate] = useState<Point[]>([]);
-  const [buckets, setBuckets] = useState<HistogramBucket[]>([]);
-  const [logs, setLogs] = useState<LogEntry[]>([]);
+  // Live telemetry state (hydrated from workspaceCache so tab switches never flash empty)
+  const [services, setServices] = useState<ServiceSummary[]>(cached?.services ?? []);
+  const [incidents, setIncidents] = useState<Incident[]>(cached?.incidents ?? []);
+  const [p50, setP50] = useState<Point[]>(cached?.p50 ?? []);
+  const [p95, setP95] = useState<Point[]>(cached?.p95 ?? []);
+  const [p99, setP99] = useState<Point[]>(cached?.p99 ?? []);
+  const [rps, setRps] = useState<Point[]>(cached?.rps ?? []);
+  const [errRate, setErrRate] = useState<Point[]>(cached?.errRate ?? []);
+  const [buckets, setBuckets] = useState<HistogramBucket[]>(cached?.buckets ?? []);
+  const [logs, setLogs] = useState<LogEntry[]>(cached?.logs ?? []);
   const [metricsUnavailable, setMetricsUnavailable] = useState(false);
   const [lokiUnavailable, setLokiUnavailable] = useState(false);
-  const [lastMetricTs, setLastMetricTs] = useState<string | null>(null);
+  const [lastMetricTs, setLastMetricTs] = useState<string | null>(cached?.lastMetricTs ?? null);
   const [streamStatus, setStreamStatus] = useState<"connected" | "reconnecting" | "disconnected">(
     "disconnected"
   );
@@ -88,7 +86,9 @@ export function DashboardClient() {
 
   // Pipeline Health drawer & Demo Fault trigger
   const [pipelineOpen, setPipelineOpen] = useState(false);
-  const [pipelineHealth, setPipelineHealth] = useState<PipelineHealth | null>(null);
+  const [pipelineHealth, setPipelineHealth] = useState<PipelineHealth | null>(
+    cached?.pipelineHealth ?? null
+  );
   const [faultNotice, setFaultNotice] = useState<string | null>(null);
   const [incidentAnnouncement, setIncidentAnnouncement] = useState("");
 
@@ -136,16 +136,22 @@ export function DashboardClient() {
     return () => window.removeEventListener("keydown", onKey);
   }, [user]);
 
+  // Keep workspaceCache synced so switching tabs preserves state smoothly without pop-in
   useEffect(() => {
-    fetch("/api/auth/me", { credentials: "include" })
-      .then(async (res) => {
-        if (res.ok) {
-          const data = (await res.json()) as { user: SessionUser };
-          setUser(data.user);
-        }
-      })
-      .finally(() => setAuthChecked(true));
-  }, []);
+    workspaceCache.console = {
+      services,
+      incidents,
+      p50,
+      p95,
+      p99,
+      rps,
+      errRate,
+      buckets,
+      logs,
+      pipelineHealth,
+      lastMetricTs,
+    };
+  }, [services, incidents, p50, p95, p99, rps, errRate, buckets, logs, pipelineHealth, lastMetricTs]);
 
   const fetchSnapshots = useCallback(async () => {
     if (!user) return;
@@ -354,51 +360,6 @@ export function DashboardClient() {
     void fetchSnapshots();
   }, [fetchSnapshots]);
 
-  async function enterDemo() {
-    setAuthError(null);
-    try {
-      const res = await fetch("/api/auth/demo", { method: "POST", credentials: "include" });
-      if (!res.ok) {
-        const body = (await res.json().catch(() => ({}))) as { message?: string };
-        setAuthError(
-          body.message ?? `Demo Mode failed (HTTP ${res.status}) — verify API & DB are running.`
-        );
-        return;
-      }
-      const data = (await res.json()) as { user: SessionUser };
-      setUser(data.user);
-    } catch {
-      setAuthError("API unreachable — verify `pnpm dev:api` is running on port 4000.");
-    }
-  }
-
-  async function handleLogin(e: React.FormEvent) {
-    e.preventDefault();
-    setAuthError(null);
-    const res = await fetch("/api/auth/login", {
-      method: "POST",
-      credentials: "include",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email, password }),
-    });
-    if (!res.ok) {
-      setAuthError("Invalid credentials");
-      return;
-    }
-    const data = (await res.json()) as { user: SessionUser };
-    setUser(data.user);
-  }
-
-  async function handleLogout() {
-    if (!user) return;
-    await fetch("/api/auth/logout", {
-      method: "POST",
-      credentials: "include",
-      headers: { "X-CSRF-Token": user.csrfToken },
-    });
-    setUser(null);
-  }
-
   async function triggerDemoFault() {
     if (!user) return;
     setFaultNotice("Injecting 60s timeout fault on eu-central...");
@@ -440,86 +401,16 @@ export function DashboardClient() {
     [incidents]
   );
 
-  if (!authChecked) {
-    return (
-      <div className="flex min-h-screen items-center justify-center text-sm text-slate-400">
-        Loading StrataPulse console...
-      </div>
-    );
-  }
-
-  if (!user) {
-    return (
-      <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center gap-6 px-6">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-sky-400">
-            StrataPulse
-          </p>
-          <h1 className="mt-2 text-3xl font-semibold tracking-tight text-white">
-            Cloud telemetry built for 60 FPS clarity.
-          </h1>
-          <p className="mt-2 text-sm text-slate-400">
-            Explore the live observability console in read-only Demo Mode or sign in with an
-            operator/admin account.
-          </p>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => void enterDemo()}
-          className="w-full rounded-lg bg-sky-500 px-4 py-3 text-sm font-semibold text-slate-950 hover:bg-sky-400"
-        >
-          Enter Demo Mode (1-Click)
-        </button>
-
-        <form
-          onSubmit={(e) => void handleLogin(e)}
-          className="flex flex-col gap-3 rounded-xl border border-slate-800 bg-slate-950/70 p-5"
-        >
-          <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-            Operator / Admin Sign In
-          </p>
-          <input
-            type="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            placeholder="Email"
-            className="rounded-md border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white focus:border-sky-400 focus:outline-none"
-          />
-          <input
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            placeholder="Password"
-            className="rounded-md border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white focus:border-sky-400 focus:outline-none"
-          />
-          <button
-            type="submit"
-            className="rounded-md border border-slate-700 bg-slate-800 px-3 py-2 text-sm font-medium text-white hover:bg-slate-700"
-          >
-            Sign in
-          </button>
-          {authError ? <p className="text-xs text-rose-400">{authError}</p> : null}
-        </form>
-
-        <p className="text-[11px] text-slate-500">
-          Real OTel Collector (OTTL redaction) → Prometheus/Loki/PostgreSQL → SSE hub. Regional
-          traffic &amp; HTTP probe targets are simulated deterministically (`SIM_SEED=42`).
-        </p>
-      </main>
-    );
-  }
-
   return (
-    <div className="mx-auto flex min-h-screen max-w-[1600px] flex-col gap-4 px-4 py-4">
+    <div className="mx-auto flex min-h-full w-full max-w-[1600px] min-w-0 flex-col gap-4 overflow-x-hidden px-4 py-4">
       {/* Screen-reader live region ONLY for incident transitions */}
       <div className="sr-only" aria-live="polite">
         {incidentAnnouncement}
       </div>
 
       {/* TOP BAR */}
-      <header className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--hairline)] bg-[var(--surface)] px-4 py-3">
-        <div className="flex items-center gap-3">
+      <header className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--hairline)] bg-[var(--surface)] px-4 py-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
           <span className="text-sm font-semibold text-[var(--ink)]">Console</span>
           <span className="text-xs text-[var(--ink-muted)]">
             {streamStatus === "connected" ? "Live stream connected" : "Reconnecting..."}
@@ -573,7 +464,7 @@ export function DashboardClient() {
             aria-label="Service filter"
             value={serviceSlug}
             onChange={(e) => setServiceSlug(e.target.value)}
-            className="rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
+            className="max-w-[210px] truncate rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
           >
             <option value="">All services</option>
             {services.map((s) => (
@@ -598,14 +489,6 @@ export function DashboardClient() {
           >
             {pipelineHealth?.status === "degraded" ? "Pipeline degraded" : "Pipeline health"}
           </button>
-
-          <button
-            type="button"
-            onClick={() => void handleLogout()}
-            className="rounded-md border border-slate-700 px-2.5 py-1.5 text-xs text-slate-400 hover:bg-slate-800 hover:text-white"
-          >
-            Sign out
-          </button>
         </div>
       </header>
 
@@ -616,9 +499,9 @@ export function DashboardClient() {
       ) : null}
 
       {/* SERVICE HEALTH & ALWAYS-LIVE INCIDENT STRIP */}
-      <section className="grid gap-3 md:grid-cols-4">
+      <section className="grid min-w-0 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {services.length === 0 ? (
-          <div className="col-span-4 rounded-xl border border-slate-800 bg-slate-950/60 px-4 py-3 text-xs text-slate-500">
+          <div className="sm:col-span-2 xl:col-span-4 rounded-xl border border-slate-800 bg-slate-950/60 px-4 py-3 text-xs text-slate-500">
             Loading monitored services...
           </div>
         ) : (
@@ -645,19 +528,23 @@ export function DashboardClient() {
                 key={svc.id}
                 type="button"
                 onClick={() => setServiceSlug(selected ? "" : svc.slug)}
-                className={`flex flex-col gap-2 rounded-xl border p-4 text-left transition-colors ${
+                className={`flex min-w-0 flex-col gap-2 overflow-hidden rounded-xl border p-4 text-left transition-colors ${
                   selected
                     ? "border-sky-400 bg-slate-900"
                     : "border-slate-800 bg-slate-950/70 hover:border-slate-700"
                 }`}
               >
-                <div className="flex items-center justify-between">
-                  <span className="text-sm font-semibold text-white">{svc.name}</span>
-                  <span className={`rounded border px-2 py-0.5 text-[10px] font-semibold uppercase ${badge}`}>
+                <div className="flex min-w-0 items-center justify-between gap-2">
+                  <span className="truncate text-sm font-semibold text-white" title={svc.name}>
+                    {svc.name}
+                  </span>
+                  <span
+                    className={`shrink-0 rounded border px-2 py-0.5 text-[10px] font-semibold uppercase ${badge}`}
+                  >
                     {icon} {svc.status.replace("_", " ")}
                   </span>
                 </div>
-                <div className="flex items-center justify-between font-mono text-xs text-slate-400">
+                <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-0.5 font-mono text-xs text-slate-400">
                   <span>
                     Avail:{" "}
                     {svc.availability !== null ? `${(svc.availability * 100).toFixed(2)}%` : "No data"}
@@ -675,9 +562,9 @@ export function DashboardClient() {
       </section>
 
       {activeIncidents.length > 0 ? (
-        <section className="sp-fade-up flex flex-col gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 p-3">
+        <section className="sp-fade-up flex min-w-0 flex-col gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 p-3">
           {activeIncidents.map((inc) => (
-            <div key={inc.id} className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div key={inc.id} className="flex min-w-0 flex-wrap items-center justify-between gap-2 text-xs">
               <button
                 type="button"
                 onClick={() =>
@@ -687,7 +574,7 @@ export function DashboardClient() {
                     centerIso: inc.startedAt,
                   })
                 }
-                className="text-left font-medium text-rose-100 hover:underline"
+                className="min-w-0 break-words text-left font-medium text-rose-100 hover:underline"
               >
                 ✖ [{inc.status.toUpperCase()}] {inc.summary} — click to inspect window logs
               </button>
@@ -706,9 +593,9 @@ export function DashboardClient() {
       ) : null}
 
       {/* MAIN METRICS CANVASES (uPlot Canvas2D) */}
-      <section className="grid gap-4 lg:grid-cols-2">
-        <div className="flex min-w-0 flex-col gap-3 rounded-xl border border-slate-800/90 bg-slate-950/70 p-4">
-          <div className="flex items-center justify-between">
+      <section className="grid min-w-0 gap-4 lg:grid-cols-2">
+        <div className="flex min-w-0 flex-col gap-3 overflow-hidden rounded-xl border border-slate-800/90 bg-slate-950/70 p-4">
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-sm font-semibold text-white">Regional Latency Percentiles</h2>
               <p className="text-[11px] text-slate-400">
@@ -738,8 +625,8 @@ export function DashboardClient() {
           />
         </div>
 
-        <div className="flex min-w-0 flex-col gap-3 rounded-xl border border-slate-800/90 bg-slate-950/70 p-4">
-          <div className="flex items-center justify-between">
+        <div className="flex min-w-0 flex-col gap-3 overflow-hidden rounded-xl border border-slate-800/90 bg-slate-950/70 p-4">
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-sm font-semibold text-white">Throughput &amp; Error Rate</h2>
               <p className="text-[11px] text-slate-400">
