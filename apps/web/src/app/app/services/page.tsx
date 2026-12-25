@@ -152,6 +152,35 @@ export default function ServicesPage() {
     }
   }
 
+  async function runProbeNow(p: ProbeRow) {
+    showToast(`Checking ${p.endpoint}...`, "info");
+    const res = await fetch(`/api/probes/${p.id}/run`, {
+      method: "POST",
+      credentials: "include",
+      headers: { "X-CSRF-Token": user.csrfToken },
+    });
+    const body = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      statusCode?: number;
+      durationMs?: number;
+      errorMessage?: string | null;
+      message?: string;
+    };
+    if (!res.ok) {
+      showToast(body.message ?? `Check failed (HTTP ${res.status}).`, "error");
+      return;
+    }
+    if (body.ok) {
+      showToast(`UP · HTTP ${body.statusCode} · ${body.durationMs}ms`, "success");
+    } else {
+      showToast(
+        `DOWN · ${body.errorMessage ?? `HTTP ${body.statusCode || "ERR"}`} (${body.durationMs}ms)`,
+        "error"
+      );
+    }
+    await load();
+  }
+
   async function deleteProbe(id: string) {
     const res = await fetch(`/api/probes/${id}`, {
       method: "DELETE",
@@ -374,7 +403,14 @@ export default function ServicesPage() {
                       </span>
                     </td>
                     {isAdmin ? (
-                      <td className="space-x-2 py-2.5 text-right">
+                      <td className="space-x-2 whitespace-nowrap py-2.5 text-right">
+                        <button
+                          type="button"
+                          onClick={() => void runProbeNow(p)}
+                          className="sp-btn-secondary !px-2 !py-0.5 !text-[11px]"
+                        >
+                          Run now
+                        </button>
                         <button
                           type="button"
                           onClick={() => void toggleProbe(p)}

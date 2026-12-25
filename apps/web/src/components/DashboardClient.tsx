@@ -81,6 +81,8 @@ export function DashboardClient() {
   const [errRate, setErrRate] = useState<Point[]>(cached?.errRate ?? []);
   const [buckets, setBuckets] = useState<HistogramBucket[]>(cached?.buckets ?? []);
   const [logs, setLogs] = useState<LogEntry[]>(cached?.logs ?? []);
+  const [nextLogCursor, setNextLogCursor] = useState<string | null>(null);
+  const [loadingMoreLogs, setLoadingMoreLogs] = useState(false);
   const [metricsUnavailable, setMetricsUnavailable] = useState(false);
   const [lokiUnavailable, setLokiUnavailable] = useState(false);
   const [lastMetricTs, setLastMetricTs] = useState<string | null>(cached?.lastMetricTs ?? null);
@@ -253,8 +255,9 @@ export function DashboardClient() {
       if (logRes) {
         if (logRes.ok) {
           setLokiUnavailable(false);
-          const d = (await logRes.json()) as { logs: LogEntry[] };
+          const d = (await logRes.json()) as { logs: LogEntry[]; nextCursor?: string | null };
           setLogs(d.logs);
+          setNextLogCursor(d.nextCursor ?? null);
           for (const l of d.logs) seenEventIdsRef.current.add(l.event_id);
           if (d.logs[0]) lastCursorNsRef.current = d.logs[0].ts_ns;
         } else if (logRes.status === 503) {
@@ -446,6 +449,27 @@ export function DashboardClient() {
     void fetchSnapshots();
   }, [fetchSnapshots]);
 
+  const handleLoadMoreLogs = useCallback(async () => {
+    if (!nextLogCursor || loadingMoreLogs) return;
+    setLoadingMoreLogs(true);
+    try {
+      const qs = new URLSearchParams({ env: environment, range, limit: "100", cursor: nextLogCursor });
+      if (region) qs.set("region", region);
+      if (serviceSlug) qs.set("service", serviceSlug);
+      if (severityFilter) qs.set("severity", severityFilter);
+      const res = await fetch(`/api/logs?${qs.toString()}`, { credentials: "include" });
+      if (res.ok) {
+        const d = (await res.json()) as { logs: LogEntry[]; nextCursor?: string | null };
+        const fresh = d.logs.filter((l) => !seenEventIdsRef.current.has(l.event_id));
+        for (const l of fresh) seenEventIdsRef.current.add(l.event_id);
+        setLogs((prev) => [...prev, ...fresh]);
+        setNextLogCursor(d.nextCursor ?? null);
+      }
+    } finally {
+      setLoadingMoreLogs(false);
+    }
+  }, [nextLogCursor, loadingMoreLogs, environment, range, region, serviceSlug, severityFilter]);
+
   async function triggerDemoFault() {
     if (!user) return;
     showToast("Injecting 60s timeout fault on eu-central...", "info");
@@ -596,6 +620,14 @@ export function DashboardClient() {
           >
             Inject fault
           </button>
+
+          <Link
+            href={`/status/${user.workspaceSlug}`}
+            target="_blank"
+            className="sp-btn-secondary"
+          >
+            Status page
+          </Link>
 
           <button
             type="button"
@@ -848,8 +880,19 @@ export function DashboardClient() {
         search={logSearch}
         severityFilter={severityFilter}
         drilldownBanner={drilldownBanner}
+        nextCursor={nextLogCursor}
+        loadingMore={loadingMoreLogs}
         onSearchChange={setLogSearch}
         onSeverityChange={setSeverityFilter}
+        onFilterService={(slug) => {
+          setServiceSlug(slug);
+          showToast(`Filtered logs & charts to ${slug}`, "info");
+        }}
+        onFilterRegion={(reg) => {
+          setRegion(reg);
+          showToast(`Filtered logs & charts to ${reg}`, "info");
+        }}
+        onLoadMore={() => void handleLoadMoreLogs()}
         onResumeLive={handleResumeLive}
         onTogglePause={() => setPaused((p) => !p)}
       />

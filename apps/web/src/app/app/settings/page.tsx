@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FREE_TIER_QUOTAS, WorkspaceRole } from "@stratapulse/contracts";
 import { useWorkspaceSession } from "@/components/AppShell";
@@ -214,6 +215,22 @@ export default function SettingsPage() {
     await load();
   }
 
+  async function updateMemberRole(userId: string, role: WorkspaceRole) {
+    const res = await fetch(`/api/members/${userId}`, {
+      method: "PATCH",
+      credentials: "include",
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": user.csrfToken },
+      body: JSON.stringify({ role }),
+    });
+    if (res.ok) {
+      showToast(`Role updated to ${role}.`, "success");
+      await load();
+    } else {
+      const body = (await res.json().catch(() => ({}))) as { message?: string };
+      showToast(body.message ?? `Failed to update role (HTTP ${res.status}).`, "error");
+    }
+  }
+
   async function removeMember(userId: string) {
     const res = await fetch(`/api/members/${userId}`, {
       method: "DELETE",
@@ -252,15 +269,24 @@ export default function SettingsPage() {
             Tenant slug: <code className="text-sky-300">{user.workspaceSlug}</code>
           </p>
         </div>
-        {canSendSample ? (
-          <button
-            type="button"
-            onClick={() => void sendSampleEvent()}
-            className="sp-btn-primary"
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href={`/status/${user.workspaceSlug}`}
+            target="_blank"
+            className="sp-btn-secondary"
           >
-            Send sample event
-          </button>
-        ) : null}
+            Open status page
+          </Link>
+          {canSendSample ? (
+            <button
+              type="button"
+              onClick={() => void sendSampleEvent()}
+              className="sp-btn-primary"
+            >
+              Send sample event
+            </button>
+          ) : null}
+        </div>
       </div>
 
       {/* PLAN QUOTAS */}
@@ -444,7 +470,22 @@ export default function SettingsPage() {
               {members.map((m) => (
                 <tr key={m.userId}>
                   <td className="py-2 pr-3 text-white">{m.email}</td>
-                  <td className="py-2 pr-3 uppercase text-sky-300">{m.role}</td>
+                  <td className="py-2 pr-3 uppercase text-sky-300">
+                    {isAdmin && m.userId !== user.id ? (
+                      <select
+                        aria-label={`Role for ${m.email}`}
+                        value={m.role}
+                        onChange={(e) => void updateMemberRole(m.userId, e.target.value as WorkspaceRole)}
+                        className="sp-input !py-0.5 !text-[11px] uppercase"
+                      >
+                        <option value="viewer">viewer</option>
+                        <option value="operator">operator</option>
+                        <option value="admin">admin</option>
+                      </select>
+                    ) : (
+                      m.role
+                    )}
+                  </td>
                   <td className="py-2 pr-3 font-mono text-slate-400">
                     {new Date(m.joinedAt).toLocaleDateString()}
                   </td>

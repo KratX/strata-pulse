@@ -70,6 +70,22 @@ function buildBody(type: "discord" | "slack" | "webhook", payload: NotificationP
   });
 }
 
+const textEnc = new TextEncoder();
+
+async function signWebhookBody(secret: string, timestampSec: string, body: string): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    textEnc.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const sig = await crypto.subtle.sign("HMAC", key, textEnc.encode(`${timestampSec}.${body}`));
+  return Array.from(new Uint8Array(sig))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
 export async function deliverToChannel(
   db: WorkerDb,
   channel: typeof notificationChannels.$inferSelect,
@@ -99,14 +115,22 @@ export async function deliverToChannel(
   let errorMessage: string | null = null;
 
   try {
+    const body = buildBody(channel.type, payload);
+    const tsSec = String(Math.floor(Date.now() / 1000));
+    const deliveryId = crypto.randomUUID();
+    const signature = await signWebhookBody(channel.webhookUrl, tsSec, body);
     const res = await fetch(channel.webhookUrl, {
       method: "POST",
       redirect: "manual",
       headers: {
         "Content-Type": "application/json",
         "User-Agent": "StrataPulse-Notifier/1.0",
+        "X-StrataPulse-Event": payload.eventType,
+        "X-StrataPulse-Delivery": deliveryId,
+        "X-StrataPulse-Timestamp": tsSec,
+        "X-StrataPulse-Signature": `t=${tsSec},v1=${signature}`,
       },
-      body: buildBody(channel.type, payload),
+      body,
       signal: AbortSignal.timeout(5000),
     });
     statusCode = res.status;

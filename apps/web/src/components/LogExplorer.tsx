@@ -12,10 +12,30 @@ interface LogExplorerProps {
   search: string;
   severityFilter: Severity | "";
   drilldownBanner: string | null;
+  nextCursor?: string | null;
+  loadingMore?: boolean;
   onSearchChange: (q: string) => void;
   onSeverityChange: (s: Severity | "") => void;
+  onFilterService?: (slug: string) => void;
+  onFilterRegion?: (region: LogEntry["region"]) => void;
+  onLoadMore?: () => void;
   onResumeLive: () => void;
   onTogglePause: () => void;
+}
+
+function downloadFile(filename: string, content: string, mime: string) {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function csvCell(v: unknown): string {
+  const s = String(v ?? "");
+  return `"${s.replace(/"/g, '""')}"`;
 }
 
 const SEV_STYLES: Record<Severity, string> = {
@@ -53,12 +73,18 @@ export function LogExplorer({
   search,
   severityFilter,
   drilldownBanner,
+  nextCursor,
+  loadingMore,
   onSearchChange,
   onSeverityChange,
+  onFilterService,
+  onFilterRegion,
+  onLoadMore,
   onResumeLive,
   onTogglePause,
 }: LogExplorerProps) {
   const [selected, setSelected] = useState<LogEntry | null>(null);
+  const [copiedJson, setCopiedJson] = useState(false);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   // Keyboard shortcuts: "/" focuses search, "Esc" closes detail drawer
@@ -140,6 +166,42 @@ export function LogExplorer({
           >
             {paused ? "Resume live" : "Pause tail"}
           </button>
+          {filtered.length > 0 ? (
+            <>
+              <button
+                type="button"
+                onClick={() =>
+                  downloadFile(
+                    `stratapulse-logs-${Date.now()}.json`,
+                    JSON.stringify(filtered, null, 2),
+                    "application/json"
+                  )
+                }
+                className="sp-btn-secondary"
+              >
+                JSON
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const header = "ts,severity,service,region,duration_ms,status,msg";
+                  const rows = filtered.map((l) =>
+                    [l.ts, l.severity, l.service, l.region, l.duration_ms ?? "", l.status ?? "", l.msg]
+                      .map(csvCell)
+                      .join(",")
+                  );
+                  downloadFile(
+                    `stratapulse-logs-${Date.now()}.csv`,
+                    [header, ...rows].join("\n"),
+                    "text/csv"
+                  );
+                }}
+                className="sp-btn-secondary"
+              >
+                CSV
+              </button>
+            </>
+          ) : null}
         </div>
       </div>
 
@@ -220,6 +282,18 @@ export function LogExplorer({
               ))}
             </tbody>
           </table>
+          {nextCursor && onLoadMore ? (
+            <div className="flex justify-center border-t border-[var(--hairline)] py-2.5">
+              <button
+                type="button"
+                disabled={loadingMore}
+                onClick={onLoadMore}
+                className="sp-btn-secondary disabled:opacity-50"
+              >
+                {loadingMore ? "Loading..." : "Load older logs"}
+              </button>
+            </div>
+          ) : null}
         </div>
       )}
 
@@ -244,14 +318,66 @@ export function LogExplorer({
               <h3 className="text-sm font-semibold text-white">Structured Log Detail</h3>
               <p className="font-mono text-xs text-slate-400">{selected?.event_id ?? ""}</p>
             </div>
-            <button
-              type="button"
-              onClick={() => setSelected(null)}
-              className="rounded border border-slate-700 px-2.5 py-1 text-xs text-slate-300 hover:bg-slate-800"
-            >
-              Close (Esc)
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  if (!selected) return;
+                  void navigator.clipboard.writeText(JSON.stringify(selected, null, 2));
+                  setCopiedJson(true);
+                  window.setTimeout(() => setCopiedJson(false), 1600);
+                }}
+                className="sp-btn-secondary !px-2.5 !py-1 !text-xs"
+              >
+                {copiedJson ? "Copied" : "Copy JSON"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelected(null)}
+                className="rounded border border-slate-700 px-2.5 py-1 text-xs text-slate-300 hover:bg-slate-800"
+              >
+                Close (Esc)
+              </button>
+            </div>
           </div>
+          {selected ? (
+            <div className="mt-3 flex flex-wrap gap-1.5">
+              {onFilterService ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onFilterService(selected.service);
+                    setSelected(null);
+                  }}
+                  className="rounded border border-[var(--hairline-strong)] bg-[var(--surface)] px-2 py-0.5 font-mono text-[11px] text-[var(--accent-strong)] hover:bg-[var(--surface-raised)]"
+                >
+                  Filter service: {selected.service}
+                </button>
+              ) : null}
+              {onFilterRegion ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onFilterRegion(selected.region);
+                    setSelected(null);
+                  }}
+                  className="rounded border border-[var(--hairline-strong)] bg-[var(--surface)] px-2 py-0.5 font-mono text-[11px] text-[var(--ink-muted)] hover:bg-[var(--surface-raised)]"
+                >
+                  Filter region: {selected.region}
+                </button>
+              ) : null}
+              <button
+                type="button"
+                onClick={() => {
+                  onSeverityChange(selected.severity);
+                  setSelected(null);
+                }}
+                className="rounded border border-[var(--hairline-strong)] bg-[var(--surface)] px-2 py-0.5 font-mono text-[11px] text-[var(--ink-muted)] hover:bg-[var(--surface-raised)]"
+              >
+                Filter severity: {selected.severity}
+              </button>
+            </div>
+          ) : null}
           <pre className="mt-4 flex-1 overflow-y-auto overflow-x-hidden whitespace-pre-wrap break-all rounded-lg border border-slate-800 bg-slate-900 p-4 font-mono text-xs text-emerald-200 sm:break-words">
             {selected ? JSON.stringify(selected, null, 2) : ""}
           </pre>

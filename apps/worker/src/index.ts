@@ -746,6 +746,76 @@ app.patch("/api/probes/:id", async (c) => {
   return updated ? c.json({ probe: updated }) : c.json({ error: "not_found" }, 404);
 });
 
+app.post("/api/probes/:id/run", async (c) => {
+  const sess = await getSession(c);
+  if (!sess) return c.json({ error: "unauthorized" }, 401);
+  if (ROLE_RANK[sess.user.role] < ROLE_RANK.operator || !checkCsrf(c, sess.user)) {
+    return c.json({ error: "forbidden" }, 403);
+  }
+  const id = c.req.param("id");
+  if (!isUuid(id)) return c.json({ error: "invalid_id" }, 400);
+  const db = createDb(c.env.DATABASE_URL);
+  const probe = (
+    await db
+      .select()
+      .from(probes)
+      .where(and(eq(probes.id, id), eq(probes.workspaceId, sess.user.workspaceId)))
+      .limit(1)
+  )[0];
+  if (!probe) return c.json({ error: "not_found" }, 404);
+
+  const ssrf = validateProbeUrlEdge(probe.endpoint);
+  let ok = false;
+  let statusCode = 0;
+  let durationMs = 0;
+  let errorMessage: string | null = null;
+  const checkedAt = new Date();
+
+  if (!ssrf.ok) {
+    errorMessage = `Blocked by SSRF policy: ${ssrf.reason}`;
+  } else {
+    const t0 = performance.now();
+    try {
+      const res = await fetch(probe.endpoint, {
+        method: probe.method,
+        redirect: "manual",
+        signal: AbortSignal.timeout(Math.min(5000, probe.timeoutMs)),
+        headers: { "User-Agent": "StrataPulse-EdgeProber/1.0" },
+      });
+      durationMs = Math.max(0, Math.round(performance.now() - t0));
+      statusCode = res.status;
+      ok = res.status === probe.expectedStatus;
+      if (!ok) errorMessage = `Expected HTTP ${probe.expectedStatus}, got ${res.status}`;
+    } catch (err) {
+      durationMs = Math.max(0, Math.round(performance.now() - t0));
+      errorMessage = err instanceof Error ? err.message : "Probe request failed";
+    }
+  }
+
+  await db
+    .insert(probeResults)
+    .values({
+      workspaceId: probe.workspaceId,
+      serviceId: probe.serviceId,
+      probeId: probe.id,
+      region: probe.region,
+      ok,
+      statusCode,
+      durationMs,
+      errorMessage,
+      checkedAt,
+    })
+    .catch(() => {});
+
+  return c.json({
+    ok,
+    statusCode,
+    durationMs,
+    errorMessage,
+    checkedAt: checkedAt.toISOString(),
+  });
+});
+
 app.delete("/api/probes/:id", async (c) => {
   const sess = await getSession(c);
   if (!sess) return c.json({ error: "unauthorized" }, 401);
@@ -851,7 +921,9 @@ app.get("/api/logs", async (c) => {
   const fromMs = Number.isFinite(parsedFromMs) && parsedFromMs < toMs ? parsedFromMs : toMs - rangeMs;
   const rawLimit = Number(c.req.query("limit") ?? 100);
   const limit = Number.isFinite(rawLimit) ? Math.min(500, Math.max(1, Math.floor(rawLimit))) : 100;
-  const endNs = (BigInt(Math.floor(toMs)) * 1_000_000n).toString();
+  const rawCursor = c.req.query("cursor");
+  const validCursor = rawCursor && /^\d+$/.test(rawCursor) ? rawCursor : null;
+  const endNs = validCursor ? (BigInt(validCursor) - 1n).toString() : (BigInt(Math.floor(toMs)) * 1_000_000n).toString();
   const startNs = (BigInt(Math.floor(fromMs)) * 1_000_000n).toString();
   const rawService = c.req.query("service");
   const service = rawService && SERVICE_SLUG_RE.test(rawService) ? rawService : undefined;
@@ -865,7 +937,8 @@ app.get("/api/logs", async (c) => {
   });
   try {
     const logs = await grafanaLokiQuery(c.env, logql, startNs, endNs, limit);
-    return c.json({ status: logs.length === 0 ? "no_data" : "ok", logs, nextCursor: null, fetchedAt: new Date().toISOString() });
+    const nextCursor = logs.length === limit ? logs[logs.length - 1]?.ts_ns ?? null : null;
+    return c.json({ status: logs.length === 0 ? "no_data" : "ok", logs, nextCursor, fetchedAt: new Date().toISOString() });
   } catch {
     return c.json({ status: "unavailable", logs: [], nextCursor: null }, 503);
   }
@@ -1082,6 +1155,26 @@ app.post("/api/members", async (c) => {
   }
   await db.insert(workspaceMembers).values({ workspaceId: sess.user.workspaceId, userId: target.id, role: parsed.data.role }).onConflictDoUpdate({ target: [workspaceMembers.workspaceId, workspaceMembers.userId], set: { role: parsed.data.role } });
   return c.json({ member: { userId: target.id, email: target.email, role: parsed.data.role } }, 201);
+});
+
+app.patch("/api/members/:userId", async (c) => {
+  const sess = await getSession(c);
+  if (!sess) return c.json({ error: "unauthorized" }, 401);
+  if (ROLE_RANK[sess.user.role] < ROLE_RANK.admin || !checkCsrf(c, sess.user)) return c.json({ error: "forbidden" }, 403);
+  const targetUserId = c.req.param("userId");
+  if (!isUuid(targetUserId)) return c.json({ error: "invalid_id" }, 400);
+  const parsed = z.object({ role: WorkspaceRoleSchema }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: "validation_error" }, 400);
+  if (targetUserId === sess.user.id && parsed.data.role !== "admin") {
+    return c.json({ error: "self_demotion_blocked", message: "You cannot demote your own admin role." }, 400);
+  }
+  const db = createDb(c.env.DATABASE_URL);
+  const [updated] = await db
+    .update(workspaceMembers)
+    .set({ role: parsed.data.role })
+    .where(and(eq(workspaceMembers.workspaceId, sess.user.workspaceId), eq(workspaceMembers.userId, targetUserId)))
+    .returning();
+  return updated ? c.json({ member: updated }) : c.json({ error: "not_found" }, 404);
 });
 
 app.delete("/api/members/:userId", async (c) => {
@@ -1319,6 +1412,118 @@ app.post("/api/demo/fault", async (c) => {
     );
   }
   return c.json({ ok: false, message: "No simulator attached to Worker." }, 501);
+});
+
+// Public, read-only status page endpoint (zero PII, zero webhook/probe URLs)
+app.get("/api/public/status/:slug", async (c) => {
+  const slug = c.req.param("slug").trim().toLowerCase();
+  if (!SERVICE_SLUG_RE.test(slug)) {
+    return c.json({ error: "invalid_slug" }, 400);
+  }
+  const db = createDb(c.env.DATABASE_URL);
+  const ws = (
+    await db
+      .select({ id: workspaces.id, name: workspaces.name, slug: workspaces.slug })
+      .from(workspaces)
+      .where(eq(workspaces.slug, slug))
+      .limit(1)
+  )[0];
+  if (!ws) return c.json({ error: "not_found" }, 404);
+
+  const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000);
+  const [svcRows, incRows, resultRows] = await Promise.all([
+    db
+      .select({ id: services.id, name: services.name, slug: services.slug, environment: services.environment })
+      .from(services)
+      .where(eq(services.workspaceId, ws.id)),
+    db
+      .select({
+        id: incidents.id,
+        severity: incidents.severity,
+        status: incidents.status,
+        summary: incidents.summary,
+        startedAt: incidents.startedAt,
+        resolvedAt: incidents.resolvedAt,
+      })
+      .from(incidents)
+      .where(eq(incidents.workspaceId, ws.id))
+      .orderBy(desc(incidents.startedAt))
+      .limit(15),
+    db
+      .select({
+        serviceId: probeResults.serviceId,
+        ok: probeResults.ok,
+        statusCode: probeResults.statusCode,
+        durationMs: probeResults.durationMs,
+        region: probeResults.region,
+        checkedAt: probeResults.checkedAt,
+      })
+      .from(probeResults)
+      .where(and(eq(probeResults.workspaceId, ws.id), gt(probeResults.checkedAt, since24h)))
+      .orderBy(desc(probeResults.checkedAt))
+      .limit(600)
+      .catch(() => []),
+  ]);
+
+  const bySvc = new Map<string, typeof resultRows>();
+  for (const r of resultRows) {
+    const arr = bySvc.get(r.serviceId) ?? [];
+    arr.push(r);
+    bySvc.set(r.serviceId, arr);
+  }
+
+  const serviceList = svcRows.map((s) => {
+    const rows = bySvc.get(s.id) ?? [];
+    const availability =
+      rows.length > 0 ? Number((rows.filter((r) => r.ok).length / rows.length).toFixed(4)) : null;
+    const latest = rows[0] ?? null;
+    const status =
+      availability === null ? "no_data" : availability < 0.9 ? "outage" : availability < 0.99 ? "degraded" : "operational";
+    return {
+      id: s.id,
+      name: s.name,
+      slug: s.slug,
+      environment: s.environment,
+      status,
+      availability,
+      lastLatencyMs: latest?.durationMs ?? null,
+      lastCheckedAt: latest?.checkedAt.toISOString() ?? null,
+      history: rows
+        .slice(0, 30)
+        .reverse()
+        .map((r) => ({
+          ok: r.ok,
+          statusCode: r.statusCode,
+          durationMs: r.durationMs,
+          region: r.region,
+          checkedAt: r.checkedAt.toISOString(),
+        })),
+    };
+  });
+
+  const hasOpenIncident = incRows.some((i) => i.status !== "resolved");
+  const hasOutage = serviceList.some((s) => s.status === "outage");
+  const hasDegraded = serviceList.some((s) => s.status === "degraded");
+  const overall = hasOutage || hasOpenIncident ? "major_outage" : hasDegraded ? "degraded" : "operational";
+
+  return c.json(
+    {
+      workspace: { name: ws.name, slug: ws.slug },
+      overall,
+      services: serviceList,
+      incidents: incRows.map((i) => ({
+        id: i.id,
+        severity: i.severity,
+        status: i.status,
+        summary: i.summary,
+        startedAt: i.startedAt.toISOString(),
+        resolvedAt: i.resolvedAt ? i.resolvedAt.toISOString() : null,
+      })),
+      generatedAt: new Date().toISOString(),
+    },
+    200,
+    { "Cache-Control": "public, max-age=30, s-maxage=30" }
+  );
 });
 
 app.get("/api/pipeline/health", async (c) => {
