@@ -18,6 +18,7 @@ interface UPlotChartProps {
   height?: number;
   yUnit?: string;
   emptyLabel?: string;
+  syncKey?: string;
 }
 
 /**
@@ -30,6 +31,7 @@ export function UPlotChart({
   height = 200,
   yUnit = "",
   emptyLabel = "No data in selected window",
+  syncKey,
 }: UPlotChartProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const plotRef = useRef<uPlot | null>(null);
@@ -61,6 +63,7 @@ export function UPlotChart({
       height,
       cursor: {
         drag: { x: true, y: false },
+        ...(syncKey ? { sync: { key: syncKey } } : {}),
       },
       scales: {
         x: { time: true },
@@ -114,7 +117,7 @@ export function UPlotChart({
       instance.destroy();
       plotRef.current = null;
     };
-  }, [height, yUnit, series]);
+  }, [height, yUnit, series, syncKey]);
 
   return (
     <div className="relative w-full min-w-0 overflow-hidden">

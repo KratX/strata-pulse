@@ -51,6 +51,42 @@ export const IncidentSchema = z.object({
 });
 export type Incident = z.infer<typeof IncidentSchema>;
 
+export const ProbeHistoryPointSchema = z.object({
+  ok: z.boolean(),
+  statusCode: z.number().int(),
+  durationMs: z.number().int().nonnegative(),
+  region: RegionSchema.optional(),
+  checkedAt: z.string().datetime(),
+});
+export type ProbeHistoryPoint = z.infer<typeof ProbeHistoryPointSchema>;
+
+export const NotificationChannelTypeSchema = z.enum(["discord", "slack", "webhook"]);
+export type NotificationChannelType = z.infer<typeof NotificationChannelTypeSchema>;
+
+export const NotificationChannelSchema = z.object({
+  id: z.string().uuid(),
+  name: z.string(),
+  type: NotificationChannelTypeSchema,
+  webhookPreview: z.string(),
+  enabled: z.boolean(),
+  events: z.array(z.string()),
+  createdAt: z.string().datetime(),
+});
+export type NotificationChannel = z.infer<typeof NotificationChannelSchema>;
+
+export const NotificationDeliverySchema = z.object({
+  id: z.string().uuid(),
+  channelId: z.string().uuid(),
+  channelName: z.string().optional(),
+  eventType: z.string(),
+  statusCode: z.number().int().nullable(),
+  ok: z.boolean(),
+  errorMessage: z.string().nullable(),
+  durationMs: z.number().int().nullable(),
+  createdAt: z.string().datetime(),
+});
+export type NotificationDelivery = z.infer<typeof NotificationDeliverySchema>;
+
 export const ServiceSummarySchema = z.object({
   id: z.string().uuid(),
   name: z.string(),
@@ -61,6 +97,9 @@ export const ServiceSummarySchema = z.object({
   activeIncidents: z.number().int().nonnegative(),
   availability: z.number().min(0).max(1).nullable(),
   lastUpdatedAt: z.string().datetime().nullable(),
+  lastLatencyMs: z.number().nonnegative().nullable().optional(),
+  lastCheckedAt: z.string().datetime().nullable().optional(),
+  history: z.array(ProbeHistoryPointSchema).optional(),
 });
 export type ServiceSummary = z.infer<typeof ServiceSummarySchema>;
 

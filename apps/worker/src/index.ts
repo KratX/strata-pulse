@@ -11,6 +11,7 @@ import {
   IncidentStatusSchema,
   LATENCY_HISTOGRAM_BUCKETS_SEC,
   LoginRequestSchema,
+  NotificationChannelTypeSchema,
   RegionSchema,
   SeveritySchema,
   SignupRequestSchema,
@@ -30,6 +31,9 @@ import {
   createDb,
   dashboardPrefs,
   incidents,
+  notificationChannels,
+  notificationDeliveries,
+  probeResults,
   probes,
   services,
   sessions,
@@ -53,6 +57,7 @@ import {
   grafanaPromQuery,
   grafanaPromRangeQuery,
 } from "./lib/grafana.js";
+import { deliverToChannel, maskWebhookUrl } from "./lib/notify.js";
 import { logqlForTenant, selector } from "./lib/queries.js";
 import { redactAttributes, redactLogBody } from "./lib/redact.js";
 import { validateProbeUrlEdge } from "./lib/ssrf.js";
@@ -548,24 +553,67 @@ app.get("/api/services", async (c) => {
   const sess = await getSession(c);
   if (!sess) return c.json({ error: "unauthorized" }, 401);
   const db = createDb(c.env.DATABASE_URL);
-  const [svcRows, activeInc, probeRows] = await Promise.all([
+  const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000);
+  const [svcRows, activeInc, probeRows, recentResults] = await Promise.all([
     db.select().from(services).where(eq(services.workspaceId, sess.user.workspaceId)),
     db.select().from(incidents).where(and(eq(incidents.workspaceId, sess.user.workspaceId), inArray(incidents.status, ["open", "acknowledged"]))),
     db.select({ serviceId: probes.serviceId, enabled: probes.enabled }).from(probes).where(eq(probes.workspaceId, sess.user.workspaceId)),
+    db
+      .select()
+      .from(probeResults)
+      .where(and(eq(probeResults.workspaceId, sess.user.workspaceId), gt(probeResults.checkedAt, since24h)))
+      .orderBy(desc(probeResults.checkedAt))
+      .limit(500)
+      .catch(() => [] as Array<typeof probeResults.$inferSelect>),
   ]);
+
+  const byService = new Map<string, Array<typeof probeResults.$inferSelect>>();
+  for (const r of recentResults) {
+    const arr = byService.get(r.serviceId) ?? [];
+    arr.push(r);
+    byService.set(r.serviceId, arr);
+  }
+
   return c.json({
     services: svcRows.map((s) => {
       const incCount = activeInc.filter((i) => i.serviceId === s.id).length;
       const hasEnabledProbe = probeRows.some((p) => p.serviceId === s.id && p.enabled);
+      const rows = byService.get(s.id) ?? [];
+      const availability =
+        rows.length > 0 ? Number((rows.filter((r) => r.ok).length / rows.length).toFixed(4)) : null;
+      const latest = rows[0] ?? null;
+      const history = rows
+        .slice(0, 24)
+        .reverse()
+        .map((r) => ({
+          ok: r.ok,
+          statusCode: r.statusCode,
+          durationMs: r.durationMs,
+          region: r.region,
+          checkedAt: r.checkedAt.toISOString(),
+        }));
+      const status =
+        incCount > 0
+          ? "firing"
+          : availability !== null
+            ? availability < 0.99
+              ? "degraded"
+              : "healthy"
+            : hasEnabledProbe
+              ? "no_data"
+              : "no_data";
       return {
         id: s.id,
         name: s.name,
         slug: s.slug,
         environment: s.environment,
         tags: s.tags,
-        status: incCount > 0 ? "firing" : hasEnabledProbe ? "healthy" : "no_data",
+        status,
         activeIncidents: incCount,
-        availability: null,
+        availability,
+        lastLatencyMs: latest?.durationMs ?? null,
+        lastCheckedAt: latest?.checkedAt.toISOString() ?? null,
+        history,
         lastUpdatedAt: new Date().toISOString(),
       };
     }),
@@ -606,7 +654,49 @@ app.get("/api/probes", async (c) => {
   const sess = await getSession(c);
   if (!sess) return c.json({ error: "unauthorized" }, 401);
   const db = createDb(c.env.DATABASE_URL);
-  return c.json({ probes: await db.select().from(probes).where(eq(probes.workspaceId, sess.user.workspaceId)) });
+  const [probeRows, recentResults] = await Promise.all([
+    db.select().from(probes).where(eq(probes.workspaceId, sess.user.workspaceId)),
+    db
+      .select()
+      .from(probeResults)
+      .where(eq(probeResults.workspaceId, sess.user.workspaceId))
+      .orderBy(desc(probeResults.checkedAt))
+      .limit(500)
+      .catch(() => [] as Array<typeof probeResults.$inferSelect>),
+  ]);
+  const byProbe = new Map<string, Array<typeof probeResults.$inferSelect>>();
+  for (const r of recentResults) {
+    const arr = byProbe.get(r.probeId) ?? [];
+    arr.push(r);
+    byProbe.set(r.probeId, arr);
+  }
+  return c.json({
+    probes: probeRows.map((p) => {
+      const rows = byProbe.get(p.id) ?? [];
+      const latest = rows[0] ?? null;
+      return {
+        ...p,
+        lastCheck: latest
+          ? {
+              ok: latest.ok,
+              statusCode: latest.statusCode,
+              durationMs: latest.durationMs,
+              errorMessage: latest.errorMessage,
+              checkedAt: latest.checkedAt.toISOString(),
+            }
+          : null,
+        history: rows
+          .slice(0, 16)
+          .reverse()
+          .map((r) => ({
+            ok: r.ok,
+            statusCode: r.statusCode,
+            durationMs: r.durationMs,
+            checkedAt: r.checkedAt.toISOString(),
+          })),
+      };
+    }),
+  });
 });
 
 app.post("/api/probes", async (c) => {
@@ -1019,6 +1109,200 @@ app.get("/api/audit-events", async (c) => {
   const limit = Number.isFinite(rawLimit) ? Math.min(100, Math.max(1, Math.floor(rawLimit))) : 50;
   const db = createDb(c.env.DATABASE_URL);
   return c.json({ events: await db.select().from(auditEvents).where(eq(auditEvents.workspaceId, sess.user.workspaceId)).orderBy(desc(auditEvents.createdAt)).limit(limit) });
+});
+
+// Notification Channels & Deliveries (Discord / Slack / Webhook)
+app.get("/api/notifications/channels", async (c) => {
+  const sess = await getSession(c);
+  if (!sess) return c.json({ error: "unauthorized" }, 401);
+  const db = createDb(c.env.DATABASE_URL);
+  const rows = await db
+    .select()
+    .from(notificationChannels)
+    .where(eq(notificationChannels.workspaceId, sess.user.workspaceId))
+    .orderBy(desc(notificationChannels.createdAt))
+    .catch(() => [] as Array<typeof notificationChannels.$inferSelect>);
+  return c.json({
+    channels: rows.map((ch) => ({
+      id: ch.id,
+      name: ch.name,
+      type: ch.type,
+      webhookPreview: maskWebhookUrl(ch.webhookUrl),
+      enabled: ch.enabled,
+      events: ch.events,
+      createdAt: ch.createdAt.toISOString(),
+    })),
+  });
+});
+
+app.post("/api/notifications/channels", async (c) => {
+  const sess = await getSession(c);
+  if (!sess) return c.json({ error: "unauthorized" }, 401);
+  if (ROLE_RANK[sess.user.role] < ROLE_RANK.admin || !checkCsrf(c, sess.user)) {
+    return c.json({ error: "forbidden" }, 403);
+  }
+  const parsed = z
+    .object({
+      name: z.string().trim().min(2).max(60),
+      type: NotificationChannelTypeSchema,
+      webhookUrl: z.string().url(),
+      events: z
+        .array(z.enum(["incident.opened", "incident.resolved"]))
+        .min(1)
+        .default(["incident.opened", "incident.resolved"]),
+    })
+    .safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    return c.json({ error: "validation_error", message: parsed.error.issues[0]?.message ?? "Invalid channel" }, 400);
+  }
+  const ssrf = validateProbeUrlEdge(parsed.data.webhookUrl);
+  if (!ssrf.ok) {
+    return c.json({ error: "invalid_webhook_url", message: ssrf.reason }, 400);
+  }
+  const db = createDb(c.env.DATABASE_URL);
+  const chCnt =
+    (
+      await db
+        .select({ value: count() })
+        .from(notificationChannels)
+        .where(eq(notificationChannels.workspaceId, sess.user.workspaceId))
+    )[0]?.value ?? 0;
+  if (chCnt >= 10) {
+    return c.json({ error: "quota_exceeded", message: "Maximum 10 notification channels per workspace." }, 409);
+  }
+  const [created] = await db
+    .insert(notificationChannels)
+    .values({
+      workspaceId: sess.user.workspaceId,
+      name: parsed.data.name,
+      type: parsed.data.type,
+      webhookUrl: parsed.data.webhookUrl,
+      events: parsed.data.events,
+    })
+    .returning();
+  if (!created) return c.json({ error: "create_failed" }, 500);
+  return c.json(
+    {
+      channel: {
+        id: created.id,
+        name: created.name,
+        type: created.type,
+        webhookPreview: maskWebhookUrl(created.webhookUrl),
+        enabled: created.enabled,
+        events: created.events,
+        createdAt: created.createdAt.toISOString(),
+      },
+    },
+    201
+  );
+});
+
+app.patch("/api/notifications/channels/:id", async (c) => {
+  const sess = await getSession(c);
+  if (!sess) return c.json({ error: "unauthorized" }, 401);
+  if (ROLE_RANK[sess.user.role] < ROLE_RANK.admin || !checkCsrf(c, sess.user)) {
+    return c.json({ error: "forbidden" }, 403);
+  }
+  const id = c.req.param("id");
+  if (!isUuid(id)) return c.json({ error: "invalid_id" }, 400);
+  const parsed = z
+    .object({
+      name: z.string().trim().min(2).max(60).optional(),
+      enabled: z.boolean().optional(),
+      webhookUrl: z.string().url().optional(),
+    })
+    .safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: "validation_error" }, 400);
+  if (parsed.data.webhookUrl) {
+    const ssrf = validateProbeUrlEdge(parsed.data.webhookUrl);
+    if (!ssrf.ok) return c.json({ error: "invalid_webhook_url", message: ssrf.reason }, 400);
+  }
+  const db = createDb(c.env.DATABASE_URL);
+  const [updated] = await db
+    .update(notificationChannels)
+    .set({ ...parsed.data, updatedAt: new Date() })
+    .where(and(eq(notificationChannels.id, id), eq(notificationChannels.workspaceId, sess.user.workspaceId)))
+    .returning();
+  if (!updated) return c.json({ error: "not_found" }, 404);
+  return c.json({
+    channel: {
+      id: updated.id,
+      name: updated.name,
+      type: updated.type,
+      webhookPreview: maskWebhookUrl(updated.webhookUrl),
+      enabled: updated.enabled,
+      events: updated.events,
+      createdAt: updated.createdAt.toISOString(),
+    },
+  });
+});
+
+app.delete("/api/notifications/channels/:id", async (c) => {
+  const sess = await getSession(c);
+  if (!sess) return c.json({ error: "unauthorized" }, 401);
+  if (ROLE_RANK[sess.user.role] < ROLE_RANK.admin || !checkCsrf(c, sess.user)) {
+    return c.json({ error: "forbidden" }, 403);
+  }
+  const id = c.req.param("id");
+  if (!isUuid(id)) return c.json({ error: "invalid_id" }, 400);
+  const db = createDb(c.env.DATABASE_URL);
+  const [del] = await db
+    .delete(notificationChannels)
+    .where(and(eq(notificationChannels.id, id), eq(notificationChannels.workspaceId, sess.user.workspaceId)))
+    .returning();
+  return del ? c.json({ ok: true }) : c.json({ error: "not_found" }, 404);
+});
+
+app.post("/api/notifications/channels/:id/test", async (c) => {
+  const sess = await getSession(c);
+  if (!sess) return c.json({ error: "unauthorized" }, 401);
+  if (ROLE_RANK[sess.user.role] < ROLE_RANK.admin || !checkCsrf(c, sess.user)) {
+    return c.json({ error: "forbidden" }, 403);
+  }
+  const id = c.req.param("id");
+  if (!isUuid(id)) return c.json({ error: "invalid_id" }, 400);
+  const db = createDb(c.env.DATABASE_URL);
+  const ch = (
+    await db
+      .select()
+      .from(notificationChannels)
+      .where(and(eq(notificationChannels.id, id), eq(notificationChannels.workspaceId, sess.user.workspaceId)))
+      .limit(1)
+  )[0];
+  if (!ch) return c.json({ error: "not_found" }, 404);
+  const result = await deliverToChannel(db, ch, {
+    eventType: "test",
+    title: "StrataPulse test notification",
+    summary: `Channel "${ch.name}" (${ch.type}) is connected for workspace ${sess.user.workspaceName}.`,
+    severity: "info",
+    timestamp: new Date().toISOString(),
+  });
+  return c.json(result, result.ok ? 200 : 502);
+});
+
+app.get("/api/notifications/deliveries", async (c) => {
+  const sess = await getSession(c);
+  if (!sess) return c.json({ error: "unauthorized" }, 401);
+  const db = createDb(c.env.DATABASE_URL);
+  const rows = await db
+    .select({
+      id: notificationDeliveries.id,
+      channelId: notificationDeliveries.channelId,
+      channelName: notificationChannels.name,
+      eventType: notificationDeliveries.eventType,
+      statusCode: notificationDeliveries.statusCode,
+      ok: notificationDeliveries.ok,
+      errorMessage: notificationDeliveries.errorMessage,
+      durationMs: notificationDeliveries.durationMs,
+      createdAt: notificationDeliveries.createdAt,
+    })
+    .from(notificationDeliveries)
+    .innerJoin(notificationChannels, eq(notificationDeliveries.channelId, notificationChannels.id))
+    .where(eq(notificationDeliveries.workspaceId, sess.user.workspaceId))
+    .orderBy(desc(notificationDeliveries.createdAt))
+    .limit(30)
+    .catch(() => []);
+  return c.json({ deliveries: rows });
 });
 
 app.post("/api/demo/fault", async (c) => {

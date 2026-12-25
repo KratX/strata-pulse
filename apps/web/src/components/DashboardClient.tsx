@@ -17,6 +17,9 @@ import {
 } from "@stratapulse/contracts";
 import { useWorkspaceSession } from "./AppShell";
 import { workspaceCache } from "@/lib/workspace-cache";
+import type { ConsoleCommandDetail } from "./CommandPalette";
+import { useToast } from "./ToastProvider";
+import { UptimeBars } from "./UptimeBars";
 import { UPlotChart, type UPlotSeriesConfig } from "./UPlotChart";
 import { LatencyHistogram, type HistogramBucket } from "./LatencyHistogram";
 import { LogExplorer } from "./LogExplorer";
@@ -55,6 +58,7 @@ function alignSeries(...seriesList: Point[][]): uPlot.AlignedData {
 
 export function DashboardClient() {
   const { user } = useWorkspaceSession();
+  const { showToast } = useToast();
   const cached = workspaceCache.console;
 
   // URL-synced filters
@@ -98,7 +102,6 @@ export function DashboardClient() {
   const [pipelineHealth, setPipelineHealth] = useState<PipelineHealth | null>(
     cached?.pipelineHealth ?? null
   );
-  const [faultNotice, setFaultNotice] = useState<string | null>(null);
   const [incidentAnnouncement, setIncidentAnnouncement] = useState("");
 
   const lastCursorNsRef = useRef<string | null>(null);
@@ -153,6 +156,30 @@ export function DashboardClient() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [user]);
+
+  // Listen to Command Palette (Cmd+K / Ctrl+K) actions
+  useEffect(() => {
+    const onCommand = (evt: Event) => {
+      const detail = (evt as CustomEvent<ConsoleCommandDetail>).detail;
+      if (!detail) return;
+      if (detail.type === "set_range") {
+        setRange(detail.value);
+        showToast(`Time range set to Last ${detail.value}`, "info");
+      } else if (detail.type === "toggle_pause") {
+        setPaused((p) => {
+          showToast(!p ? "Log tail paused" : "Log tail resumed", "info");
+          return !p;
+        });
+      } else if (detail.type === "open_pipeline") {
+        setPipelineOpen(true);
+      } else if (detail.type === "filter_service") {
+        setServiceSlug(detail.slug);
+        showToast(`Filtered to ${detail.slug}`, "info");
+      }
+    };
+    window.addEventListener("stratapulse:command", onCommand);
+    return () => window.removeEventListener("stratapulse:command", onCommand);
+  }, [showToast]);
 
   // Keep workspaceCache synced so switching tabs preserves state smoothly without pop-in
   useEffect(() => {
@@ -421,7 +448,7 @@ export function DashboardClient() {
 
   async function triggerDemoFault() {
     if (!user) return;
-    setFaultNotice("Injecting 60s timeout fault on eu-central...");
+    showToast("Injecting 60s timeout fault on eu-central...", "info");
     const res = await fetch("/api/demo/fault", {
       method: "POST",
       credentials: "include",
@@ -433,11 +460,10 @@ export function DashboardClient() {
     });
     if (!res.ok) {
       const body = (await res.json().catch(() => ({}))) as { message?: string };
-      setFaultNotice(body.message ?? "Fault injection failed");
+      showToast(body.message ?? "Fault injection failed", "error");
       return;
     }
-    setFaultNotice("Fault active on eu-central (60s auto-expiry). Alert Evaluator detects in ≤25s.");
-    window.setTimeout(() => setFaultNotice(null), 8000);
+    showToast("Fault active on eu-central (60s auto-expiry).", "success");
   }
 
   async function acknowledgeIncident(id: string) {
@@ -616,19 +642,6 @@ export function DashboardClient() {
         </div>
       </section>
 
-      {faultNotice ? (
-        <div className="flex items-center justify-between gap-2 rounded-lg border border-[rgba(212,155,66,0.4)] bg-[rgba(212,155,66,0.08)] px-4 py-2 text-xs text-[#edd09d]">
-          <span>{faultNotice}</span>
-          <button
-            type="button"
-            onClick={() => setFaultNotice(null)}
-            className="text-[#edd09d]/70 hover:text-[#edd09d]"
-          >
-            Dismiss
-          </button>
-        </div>
-      ) : null}
-
       {/* SERVICE HEALTH & ALWAYS-LIVE INCIDENT STRIP */}
       <section className="grid min-w-0 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {!servicesLoaded && services.length === 0 ? (
@@ -731,11 +744,14 @@ export function DashboardClient() {
                     {svc.availability !== null ? `${(svc.availability * 100).toFixed(2)}%` : "No data"}
                   </span>
                   <span>
-                    {svc.activeIncidents > 0
-                      ? `${svc.activeIncidents} active`
-                      : "0 incidents"}
+                    {svc.lastLatencyMs !== null && svc.lastLatencyMs !== undefined
+                      ? `${svc.lastLatencyMs} ms`
+                      : svc.activeIncidents > 0
+                        ? `${svc.activeIncidents} active`
+                        : "0 incidents"}
                   </span>
                 </div>
+                <UptimeBars history={svc.history} slots={24} heightClass="h-3" />
               </button>
             );
           })
@@ -793,7 +809,7 @@ export function DashboardClient() {
               </span>
             ) : null}
           </div>
-          <UPlotChart data={latencyData} series={LATENCY_SERIES} yUnit="ms" height={190} />
+          <UPlotChart data={latencyData} series={LATENCY_SERIES} yUnit="ms" height={190} syncKey="stratapulse-charts" />
           <LatencyHistogram
             buckets={buckets}
             onSelectBucket={(b) =>
@@ -818,7 +834,7 @@ export function DashboardClient() {
               {rps.length} pts buffered
             </span>
           </div>
-          <UPlotChart data={throughputData} series={THROUGHPUT_SERIES} height={268} />
+          <UPlotChart data={throughputData} series={THROUGHPUT_SERIES} height={268} syncKey="stratapulse-charts" />
         </div>
       </section>
 

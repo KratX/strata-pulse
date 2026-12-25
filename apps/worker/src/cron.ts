@@ -1,8 +1,9 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, lt } from "drizzle-orm";
 import type { WorkerEnv } from "./env.js";
 import { isTrue } from "./env.js";
-import { alertRules, auditEvents, createDb, incidents, probes, services, workspaces } from "./db.js";
+import { alertRules, auditEvents, createDb, incidents, probeResults, probes, services, workspaces } from "./db.js";
 import { grafanaLokiPush, grafanaOtlpPushMetrics, grafanaPromQuery } from "./lib/grafana.js";
+import { dispatchWorkspaceNotifications } from "./lib/notify.js";
 import { selector } from "./lib/queries.js";
 import { validateProbeUrlEdge } from "./lib/ssrf.js";
 
@@ -41,6 +42,7 @@ export async function runScheduledChecks(env: WorkerEnv): Promise<void> {
 
     const lokiStreams: Array<{ stream: Record<string, string>; values: Array<[string, string]> }> = [];
     const metricPoints: Array<Record<string, unknown>> = [];
+    const resultRows: Array<typeof probeResults.$inferInsert> = [];
 
     for (const item of activeProbes.slice(0, 25)) {
       const { probe, workspaceSlug, serviceSlug, environment } = item;
@@ -79,6 +81,17 @@ export async function runScheduledChecks(env: WorkerEnv): Promise<void> {
         { key: "probe_id", value: { stringValue: probe.id.slice(0, 12) } },
       ];
       metricPoints.push({ attributes: attrs, timeUnixNano: nowNano, asDouble: ok });
+      resultRows.push({
+        workspaceId: probe.workspaceId,
+        serviceId: probe.serviceId,
+        probeId: probe.id,
+        region: probe.region,
+        ok: ok === 1,
+        statusCode: status,
+        durationMs: Math.max(0, Math.round(durationSec * 1000)),
+        errorMessage: errMsg,
+        checkedAt: now,
+      });
 
       if (!ok || durationSec > 1.5) {
         lokiStreams.push({
@@ -105,6 +118,15 @@ export async function runScheduledChecks(env: WorkerEnv): Promise<void> {
           ],
         });
       }
+    }
+
+    if (resultRows.length > 0) {
+      await db.insert(probeResults).values(resultRows).catch(() => {});
+    }
+    // Prune probe history older than 7 days every ~10 minutes to stay lean on Neon Free
+    if (now.getUTCMinutes() % 10 === 0) {
+      const cutoff = new Date(nowMs - 7 * 24 * 60 * 60 * 1000);
+      await db.delete(probeResults).where(lt(probeResults.checkedAt, cutoff)).catch(() => {});
     }
 
     if (lokiStreams.length > 0) {
@@ -234,6 +256,13 @@ export async function runScheduledChecks(env: WorkerEnv): Promise<void> {
               resourceId: created.id,
               metadataJson: { ruleId: rule.id, observed },
             });
+            await dispatchWorkspaceNotifications(db, rule.workspaceId, {
+              eventType: "incident.opened",
+              title: `[${rule.severity.toUpperCase()}] ${serviceName}: ${rule.name}`,
+              summary: created.summary,
+              severity: rule.severity,
+              timestamp: now.toISOString(),
+            });
           }
         }
       } else {
@@ -273,6 +302,13 @@ export async function runScheduledChecks(env: WorkerEnv): Promise<void> {
             action: "incident.resolved",
             resourceType: "incident",
             resourceId: r.id,
+          });
+          await dispatchWorkspaceNotifications(db, rule.workspaceId, {
+            eventType: "incident.resolved",
+            title: `Resolved: ${serviceName} — ${rule.name}`,
+            summary: r.summary,
+            severity: "info",
+            timestamp: now.toISOString(),
           });
         }
       } else {

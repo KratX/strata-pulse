@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FREE_TIER_QUOTAS, WorkspaceRole } from "@stratapulse/contracts";
 import { useWorkspaceSession } from "@/components/AppShell";
+import { useToast } from "@/components/ToastProvider";
 import { IntegrationSnippets } from "@/components/IntegrationSnippets";
 import { workspaceCache } from "@/lib/workspace-cache";
 
@@ -58,6 +59,7 @@ function QuotaBar({ label, used, max }: { label: string; used: number | null; ma
 
 export default function SettingsPage() {
   const { user, refreshUser } = useWorkspaceSession();
+  const { showToast } = useToast();
   const isAdmin = user.role === "admin";
   const canSendSample = user.role === "admin" || user.role === "operator";
   const cached = workspaceCache.settingsPage;
@@ -76,7 +78,6 @@ export default function SettingsPage() {
   const [memberEmail, setMemberEmail] = useState("");
   const [memberPass, setMemberPass] = useState("");
   const [memberRole, setMemberRole] = useState<WorkspaceRole>("operator");
-  const [notice, setNotice] = useState<string | null>(null);
 
   const wsInfoRef = useRef<WorkspaceInfo | null>(wsInfo);
   const keysRef = useRef<ApiKeyRow[]>(keys);
@@ -136,7 +137,6 @@ export default function SettingsPage() {
 
   async function renameWorkspace(e: React.FormEvent) {
     e.preventDefault();
-    setNotice(null);
     const res = await fetch("/api/workspace", {
       method: "PATCH",
       credentials: "include",
@@ -144,18 +144,17 @@ export default function SettingsPage() {
       body: JSON.stringify({ name: wsName }),
     });
     if (res.ok) {
-      setNotice("Workspace updated.");
+      showToast("Workspace updated.", "success");
       await refreshUser();
       await load();
     } else {
       const body = (await res.json().catch(() => ({}))) as { message?: string };
-      setNotice(body.message ?? `Failed to rename workspace (HTTP ${res.status}).`);
+      showToast(body.message ?? `Failed to rename workspace (HTTP ${res.status}).`, "error");
     }
   }
 
   async function createKey(e: React.FormEvent) {
     e.preventDefault();
-    setNotice(null);
     setCreatedPlaintext(null);
     const res = await fetch("/api/api-keys", {
       method: "POST",
@@ -168,32 +167,32 @@ export default function SettingsPage() {
       message?: string;
     };
     if (!res.ok) {
-      setNotice(body.message ?? "Failed to create API key");
+      showToast(body.message ?? "Failed to create API key", "error");
       return;
     }
     setNewKeyName("");
     setCreatedPlaintext(body.plaintextKey ?? null);
+    showToast("API key generated. Copy it now.", "success");
     await load();
   }
 
   async function revokeKey(id: string) {
-    setNotice(null);
     const res = await fetch(`/api/api-keys/${id}`, {
       method: "DELETE",
       credentials: "include",
       headers: { "X-CSRF-Token": user.csrfToken },
     });
     if (res.ok) {
+      showToast("API key revoked.", "success");
       await load();
     } else {
       const body = (await res.json().catch(() => ({}))) as { message?: string };
-      setNotice(body.message ?? `Failed to revoke API key (HTTP ${res.status}).`);
+      showToast(body.message ?? `Failed to revoke API key (HTTP ${res.status}).`, "error");
     }
   }
 
   async function addMember(e: React.FormEvent) {
     e.preventDefault();
-    setNotice(null);
     const res = await fetch("/api/members", {
       method: "POST",
       credentials: "include",
@@ -206,43 +205,41 @@ export default function SettingsPage() {
     });
     const body = (await res.json().catch(() => ({}))) as { message?: string };
     if (!res.ok) {
-      setNotice(body.message ?? "Failed to add member");
+      showToast(body.message ?? "Failed to add member", "error");
       return;
     }
     setMemberEmail("");
     setMemberPass("");
-    setNotice("Member added.");
+    showToast("Member added.", "success");
     await load();
   }
 
   async function removeMember(userId: string) {
-    setNotice(null);
     const res = await fetch(`/api/members/${userId}`, {
       method: "DELETE",
       credentials: "include",
       headers: { "X-CSRF-Token": user.csrfToken },
     });
     if (res.ok) {
+      showToast("Member removed.", "success");
       await load();
     } else {
       const body = (await res.json().catch(() => ({}))) as { message?: string };
-      setNotice(body.message ?? `Failed to remove member (HTTP ${res.status}).`);
+      showToast(body.message ?? `Failed to remove member (HTTP ${res.status}).`, "error");
     }
   }
 
   async function sendSampleEvent() {
-    setNotice("Sending real OTLP sample metric + redacted log...");
+    showToast("Sending sample redacted log event...", "info");
     const res = await fetch("/api/onboarding/sample", {
       method: "POST",
       credentials: "include",
       headers: { "X-CSRF-Token": user.csrfToken },
     });
     if (res.ok) {
-      setNotice(
-        `Sample event ingested into workspace '${user.workspaceSlug}'! Open Live Console to view it (takes ~5s for Prometheus scrape).`
-      );
+      showToast(`Sample event ingested into '${user.workspaceSlug}'.`, "success");
     } else {
-      setNotice("Failed to send sample event.");
+      showToast("Failed to send sample event.", "error");
     }
   }
 
@@ -265,19 +262,6 @@ export default function SettingsPage() {
           </button>
         ) : null}
       </div>
-
-      {notice ? (
-        <div className="sp-fade-up flex items-center justify-between gap-2 rounded-lg border border-[var(--hairline-strong)] bg-[var(--surface-raised)] px-4 py-2.5 text-xs text-[var(--ink)]">
-          <span>{notice}</span>
-          <button
-            type="button"
-            onClick={() => setNotice(null)}
-            className="shrink-0 text-[var(--ink-faint)] hover:text-[var(--ink)]"
-          >
-            Dismiss
-          </button>
-        </div>
-      ) : null}
 
       {/* PLAN QUOTAS */}
       <section className="sp-card p-5">

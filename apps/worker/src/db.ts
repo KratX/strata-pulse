@@ -169,6 +169,58 @@ export const apiKeys = pgTable(
   (table) => [index("idx_api_keys_workspace").on(table.workspaceId, table.createdAt)]
 );
 
+export const probeResults = pgTable(
+  "probe_results",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+    serviceId: uuid("service_id").notNull().references(() => services.id, { onDelete: "cascade" }),
+    probeId: uuid("probe_id").notNull().references(() => probes.id, { onDelete: "cascade" }),
+    region: text("region").$type<"us-east" | "us-west" | "eu-central" | "ap-south">().notNull(),
+    ok: boolean("ok").notNull(),
+    statusCode: integer("status_code").default(0).notNull(),
+    durationMs: integer("duration_ms").default(0).notNull(),
+    errorMessage: text("error_message"),
+    checkedAt: timestamp("checked_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index("idx_probe_results_workspace_service_time").on(table.workspaceId, table.serviceId, table.checkedAt),
+    index("idx_probe_results_probe_time").on(table.probeId, table.checkedAt),
+  ]
+);
+
+export const notificationChannels = pgTable(
+  "notification_channels",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    type: text("type").$type<"discord" | "slack" | "webhook">().notNull(),
+    webhookUrl: text("webhook_url").notNull(),
+    enabled: boolean("enabled").default(true).notNull(),
+    events: text("events").array().notNull().default(sql`ARRAY['incident.opened', 'incident.resolved']::text[]`),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index("idx_notification_channels_workspace").on(table.workspaceId, table.enabled)]
+);
+
+export const notificationDeliveries = pgTable(
+  "notification_deliveries",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+    channelId: uuid("channel_id").notNull().references(() => notificationChannels.id, { onDelete: "cascade" }),
+    eventType: text("event_type").notNull(),
+    statusCode: integer("status_code"),
+    ok: boolean("ok").notNull(),
+    errorMessage: text("error_message"),
+    durationMs: integer("duration_ms"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index("idx_notification_deliveries_workspace_time").on(table.workspaceId, table.createdAt)]
+);
+
 export const schema = {
   users,
   workspaces,
@@ -181,6 +233,9 @@ export const schema = {
   auditEvents,
   dashboardPrefs,
   apiKeys,
+  probeResults,
+  notificationChannels,
+  notificationDeliveries,
 };
 
 export function createDb(databaseUrl: string) {

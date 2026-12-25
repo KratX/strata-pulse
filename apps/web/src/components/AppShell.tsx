@@ -7,6 +7,7 @@ import type { SessionUser } from "@stratapulse/contracts";
 import { clearWorkspaceCache } from "@/lib/workspace-cache";
 import { BrandMark } from "./BrandMark";
 import { CommandPalette } from "./CommandPalette";
+import { ToastProvider } from "./ToastProvider";
 
 interface SessionContextValue {
   user: SessionUser;
@@ -119,7 +120,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <SessionContext.Provider value={{ user, refreshUser }}>
+    <ToastProvider>
+      <SessionContext.Provider value={{ user, refreshUser }}>
       <div className="flex min-h-screen overflow-x-clip bg-[var(--paper)] text-[var(--ink)]">
         <aside className="sticky top-0 hidden h-screen w-60 shrink-0 flex-col border-r border-[var(--hairline)] bg-[#090e15] md:flex">
           <div className="flex h-14 items-center justify-between border-b border-[var(--hairline)] px-4">
@@ -280,5 +282,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         onSignOut={() => void handleLogout()}
       />
     </SessionContext.Provider>
+    </ToastProvider>
   );
 }

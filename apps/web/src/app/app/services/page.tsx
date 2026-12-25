@@ -1,8 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { REGIONS, type Region, type ServiceSummary } from "@stratapulse/contracts";
+import { REGIONS, type ProbeHistoryPoint, type Region, type ServiceSummary } from "@stratapulse/contracts";
 import { useWorkspaceSession } from "@/components/AppShell";
+import { useToast } from "@/components/ToastProvider";
+import { UptimeBars } from "@/components/UptimeBars";
 import { workspaceCache } from "@/lib/workspace-cache";
 
 interface ProbeRow {
@@ -14,10 +16,19 @@ interface ProbeRow {
   timeoutMs: number;
   expectedStatus: number;
   enabled: boolean;
+  lastCheck?: {
+    ok: boolean;
+    statusCode: number;
+    durationMs: number;
+    errorMessage: string | null;
+    checkedAt: string;
+  } | null;
+  history?: ProbeHistoryPoint[];
 }
 
 export default function ServicesPage() {
   const { user } = useWorkspaceSession();
+  const { showToast } = useToast();
   const isAdmin = user.role === "admin";
 
   const initialServices =
@@ -26,7 +37,6 @@ export default function ServicesPage() {
   const [probes, setProbes] = useState<ProbeRow[]>(
     (workspaceCache.servicesPage?.probes as ProbeRow[]) ?? []
   );
-  const [notice, setNotice] = useState<string | null>(null);
 
   // Create service form
   const [svcName, setSvcName] = useState("");
@@ -71,7 +81,6 @@ export default function ServicesPage() {
 
   async function createService(e: React.FormEvent) {
     e.preventDefault();
-    setNotice(null);
     const res = await fetch("/api/services", {
       method: "POST",
       credentials: "include",
@@ -80,34 +89,32 @@ export default function ServicesPage() {
     });
     const body = (await res.json().catch(() => ({}))) as { message?: string };
     if (!res.ok) {
-      setNotice(body.message ?? "Failed to create service");
+      showToast(body.message ?? "Failed to create service", "error");
       return;
     }
     setSvcName("");
     setSvcSlug("");
-    setNotice("Service created.");
+    showToast("Service created.", "success");
     await load();
   }
 
   async function deleteService(id: string) {
-    setNotice(null);
     const res = await fetch(`/api/services/${id}`, {
       method: "DELETE",
       credentials: "include",
       headers: { "X-CSRF-Token": user.csrfToken },
     });
     if (res.ok) {
-      setNotice("Service deleted.");
+      showToast("Service deleted.", "success");
       await load();
     } else {
       const body = (await res.json().catch(() => ({}))) as { message?: string };
-      setNotice(body.message ?? `Failed to delete service (HTTP ${res.status}).`);
+      showToast(body.message ?? `Failed to delete service (HTTP ${res.status}).`, "error");
     }
   }
 
   async function createProbe(e: React.FormEvent) {
     e.preventDefault();
-    setNotice(null);
     const res = await fetch("/api/probes", {
       method: "POST",
       credentials: "include",
@@ -121,10 +128,11 @@ export default function ServicesPage() {
     });
     const body = (await res.json().catch(() => ({}))) as { message?: string };
     if (!res.ok) {
-      setNotice(body.message ?? "Failed to create probe");
+      showToast(body.message ?? "Failed to create probe", "error");
       return;
     }
-    setNotice("Probe added.");
+    setProbeEndpoint("");
+    showToast("Probe added.", "success");
     await load();
   }
 
@@ -136,25 +144,26 @@ export default function ServicesPage() {
       body: JSON.stringify({ enabled: !p.enabled }),
     });
     if (res.ok) {
+      showToast(p.enabled ? "Probe paused." : "Probe enabled.", "success");
       await load();
     } else {
       const body = (await res.json().catch(() => ({}))) as { message?: string };
-      setNotice(body.message ?? `Failed to update probe (HTTP ${res.status}).`);
+      showToast(body.message ?? `Failed to update probe (HTTP ${res.status}).`, "error");
     }
   }
 
   async function deleteProbe(id: string) {
-    setNotice(null);
     const res = await fetch(`/api/probes/${id}`, {
       method: "DELETE",
       credentials: "include",
       headers: { "X-CSRF-Token": user.csrfToken },
     });
     if (res.ok) {
+      showToast("Probe deleted.", "success");
       await load();
     } else {
       const body = (await res.json().catch(() => ({}))) as { message?: string };
-      setNotice(body.message ?? `Failed to delete probe (HTTP ${res.status}).`);
+      showToast(body.message ?? `Failed to delete probe (HTTP ${res.status}).`, "error");
     }
   }
 
@@ -168,19 +177,6 @@ export default function ServicesPage() {
           Manage monitored services and synthetic HTTP checks across regions.
         </p>
       </div>
-
-      {notice ? (
-        <div className="sp-fade-up flex items-center justify-between gap-2 rounded-lg border border-[var(--hairline-strong)] bg-[var(--surface-raised)] px-4 py-2.5 text-xs text-[var(--ink)]">
-          <span>{notice}</span>
-          <button
-            type="button"
-            onClick={() => setNotice(null)}
-            className="shrink-0 text-[var(--ink-faint)] hover:text-[var(--ink)]"
-          >
-            Dismiss
-          </button>
-        </div>
-      ) : null}
 
       {!isAdmin ? (
         <div className="sp-card px-4 py-3 text-xs text-[var(--ink-muted)]">
@@ -333,6 +329,7 @@ export default function ServicesPage() {
                 <th className="py-2 pr-3">Service</th>
                 <th className="py-2 pr-3">Region</th>
                 <th className="py-2 pr-3">Endpoint</th>
+                <th className="py-2 pr-3">Recent checks</th>
                 <th className="py-2 pr-3">Timeout</th>
                 <th className="py-2 pr-3">Enabled</th>
                 {isAdmin ? <th className="py-2 text-right">Actions</th> : null}
@@ -341,7 +338,7 @@ export default function ServicesPage() {
             <tbody className="divide-y divide-slate-800/60">
               {probes.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-6 text-center text-slate-500">
+                  <td colSpan={7} className="py-6 text-center text-slate-500">
                     No probes configured.
                   </td>
                 </tr>
@@ -354,6 +351,15 @@ export default function ServicesPage() {
                     <td className="py-2.5 pr-3 font-mono text-slate-300">{p.region}</td>
                     <td className="max-w-[260px] break-all py-2.5 pr-3 font-mono text-sky-300" title={p.endpoint}>
                       {p.endpoint}
+                    </td>
+                    <td className="min-w-[120px] py-2.5 pr-3">
+                      <UptimeBars history={p.history} slots={16} heightClass="h-3" />
+                      {p.lastCheck ? (
+                        <p className="mt-1 font-mono text-[10px] text-[var(--ink-faint)]">
+                          {p.lastCheck.ok ? "UP" : `HTTP ${p.lastCheck.statusCode || "ERR"}`} ·{" "}
+                          {p.lastCheck.durationMs}ms
+                        </p>
+                      ) : null}
                     </td>
                     <td className="py-2.5 pr-3 font-mono text-slate-400">{p.timeoutMs}ms</td>
                     <td className="py-2.5 pr-3">

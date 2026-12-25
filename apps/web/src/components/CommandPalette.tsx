@@ -2,6 +2,18 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { TIME_RANGES } from "@stratapulse/contracts";
+import { workspaceCache } from "@/lib/workspace-cache";
+
+export type ConsoleCommandDetail =
+  | { type: "set_range"; value: (typeof TIME_RANGES)[number] }
+  | { type: "toggle_pause" }
+  | { type: "open_pipeline" }
+  | { type: "filter_service"; slug: string };
+
+export function dispatchConsoleCommand(detail: ConsoleCommandDetail): void {
+  window.dispatchEvent(new CustomEvent<ConsoleCommandDetail>("stratapulse:command", { detail }));
+}
 
 interface CommandItem {
   id: string;
@@ -23,59 +35,64 @@ export function CommandPalette({ open, onClose, onSignOut }: CommandPaletteProps
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
-  const items = useMemo<CommandItem[]>(
-    () => [
+  const items = useMemo<CommandItem[]>(() => {
+    const base: CommandItem[] = [
+      { id: "console", label: "Go to Console", group: "Navigate", hint: "/app", action: () => router.push("/app") },
+      { id: "services", label: "Go to Services & probes", group: "Navigate", hint: "/app/services", action: () => router.push("/app/services") },
+      { id: "alerts", label: "Go to Alerts & incidents", group: "Navigate", hint: "/app/alerts", action: () => router.push("/app/alerts") },
+      { id: "settings", label: "Go to Settings & API keys", group: "Navigate", hint: "/app/settings", action: () => router.push("/app/settings") },
+      { id: "docs", label: "Open Documentation", group: "Navigate", hint: "/docs", action: () => router.push("/docs") },
+      { id: "home", label: "Go to Marketing home", group: "Navigate", hint: "/", action: () => router.push("/") },
       {
-        id: "console",
-        label: "Go to Console",
-        group: "Navigate",
-        hint: "/app",
-        action: () => router.push("/app"),
+        id: "pause",
+        label: "Toggle live tail / pause",
+        group: "Console",
+        hint: "Space",
+        action: () => {
+          router.push("/app");
+          window.setTimeout(() => dispatchConsoleCommand({ type: "toggle_pause" }), 60);
+        },
       },
       {
-        id: "services",
-        label: "Go to Services & probes",
-        group: "Navigate",
-        hint: "/app/services",
-        action: () => router.push("/app/services"),
+        id: "pipeline",
+        label: "Open Pipeline health drawer",
+        group: "Console",
+        hint: "Health",
+        action: () => {
+          router.push("/app");
+          window.setTimeout(() => dispatchConsoleCommand({ type: "open_pipeline" }), 60);
+        },
       },
-      {
-        id: "alerts",
-        label: "Go to Alerts & incidents",
-        group: "Navigate",
-        hint: "/app/alerts",
-        action: () => router.push("/app/alerts"),
-      },
-      {
-        id: "settings",
-        label: "Go to Settings & API keys",
-        group: "Navigate",
-        hint: "/app/settings",
-        action: () => router.push("/app/settings"),
-      },
-      {
-        id: "docs",
-        label: "Open Documentation",
-        group: "Navigate",
-        hint: "/docs",
-        action: () => router.push("/docs"),
-      },
-      {
-        id: "home",
-        label: "Go to Marketing home",
-        group: "Navigate",
-        hint: "/",
-        action: () => router.push("/"),
-      },
-      {
-        id: "signout",
-        label: "Sign out",
-        group: "Account",
-        action: onSignOut,
-      },
-    ],
-    [router, onSignOut]
-  );
+      ...TIME_RANGES.map((r) => ({
+        id: `range-${r}`,
+        label: `Set time range: Last ${r}`,
+        group: "Time range",
+        hint: r,
+        action: () => {
+          router.push("/app");
+          window.setTimeout(() => dispatchConsoleCommand({ type: "set_range", value: r }), 60);
+        },
+      })),
+    ];
+
+    const cachedSvcs = workspaceCache.console?.services ?? [];
+    for (const svc of cachedSvcs.slice(0, 8)) {
+      base.push({
+        id: `svc-${svc.id}`,
+        label: `Filter service: ${svc.name}`,
+        group: "Services",
+        hint: svc.slug,
+        action: () => {
+          router.push("/app");
+          window.setTimeout(() => dispatchConsoleCommand({ type: "filter_service", slug: svc.slug }), 60);
+        },
+      });
+    }
+
+    base.push({ id: "signout", label: "Sign out", group: "Account", action: onSignOut });
+    return base;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [router, onSignOut, open]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -139,7 +156,7 @@ export function CommandPalette({ open, onClose, onSignOut }: CommandPaletteProps
             ref={inputRef}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Jump to a page or action..."
+            placeholder="Jump, filter service, switch range..."
             className="w-full bg-transparent text-sm text-[var(--ink)] placeholder:text-[var(--ink-faint)] focus:outline-none"
           />
           <kbd className="rounded border border-[var(--hairline-strong)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--ink-faint)]">
@@ -147,7 +164,7 @@ export function CommandPalette({ open, onClose, onSignOut }: CommandPaletteProps
           </kbd>
         </div>
 
-        <ul className="max-h-72 overflow-y-auto p-2">
+        <ul className="max-h-80 overflow-y-auto p-2">
           {filtered.length === 0 ? (
             <li className="px-3 py-6 text-center text-xs text-[var(--ink-faint)]">
               No matching commands.
@@ -165,8 +182,8 @@ export function CommandPalette({ open, onClose, onSignOut }: CommandPaletteProps
                       : "text-[var(--ink-muted)] hover:bg-[var(--surface)]"
                   }`}
                 >
-                  <span>{item.label}</span>
-                  <span className="font-mono text-[11px] text-[var(--ink-faint)]">
+                  <span className="truncate pr-3">{item.label}</span>
+                  <span className="shrink-0 font-mono text-[11px] text-[var(--ink-faint)]">
                     {item.hint ?? item.group}
                   </span>
                 </button>

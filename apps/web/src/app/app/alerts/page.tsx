@@ -1,8 +1,15 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Incident, ServiceSummary } from "@stratapulse/contracts";
+import type {
+  Incident,
+  NotificationChannel,
+  NotificationChannelType,
+  NotificationDelivery,
+  ServiceSummary,
+} from "@stratapulse/contracts";
 import { useWorkspaceSession } from "@/components/AppShell";
+import { useToast } from "@/components/ToastProvider";
 import { workspaceCache } from "@/lib/workspace-cache";
 
 interface AlertRuleRow {
@@ -23,6 +30,7 @@ interface AlertRuleRow {
 
 export default function AlertsPage() {
   const { user } = useWorkspaceSession();
+  const { showToast } = useToast();
   const isAdmin = user.role === "admin";
   const canAck = user.role === "admin" || user.role === "operator";
 
@@ -35,8 +43,14 @@ export default function AlertsPage() {
     workspaceCache.alertsPage?.incidents ?? []
   );
   const [services, setServices] = useState<ServiceSummary[]>(initialServices);
+  const [channels, setChannels] = useState<NotificationChannel[]>([]);
+  const [deliveries, setDeliveries] = useState<NotificationDelivery[]>([]);
   const [statusFilter, setStatusFilter] = useState<"" | "open" | "acknowledged" | "resolved">("");
-  const [notice, setNotice] = useState<string | null>(null);
+
+  // Create notification channel state
+  const [chName, setChName] = useState("");
+  const [chType, setChType] = useState<NotificationChannelType>("discord");
+  const [chUrl, setChUrl] = useState("");
 
   // Create rule state
   const [name, setName] = useState("");
@@ -55,10 +69,12 @@ export default function AlertsPage() {
 
   const load = useCallback(async () => {
     const incQs = statusFilter ? `?status=${statusFilter}&limit=50` : "?limit=50";
-    const [rRes, iRes, sRes] = await Promise.all([
+    const [rRes, iRes, sRes, chRes, delRes] = await Promise.all([
       fetch("/api/alert-rules", { credentials: "include" }),
       fetch(`/api/incidents${incQs}`, { credentials: "include" }),
       fetch("/api/services", { credentials: "include" }),
+      fetch("/api/notifications/channels", { credentials: "include" }).catch(() => null),
+      fetch("/api/notifications/deliveries", { credentials: "include" }).catch(() => null),
     ]);
     let nextRules = rulesRef.current;
     let nextIncidents = incidentsRef.current;
@@ -76,6 +92,12 @@ export default function AlertsPage() {
       setServices(nextServices);
       setServiceId((prev) => prev || nextServices[0]?.id || "");
     }
+    if (chRes?.ok) {
+      setChannels(((await chRes.json()) as { channels: NotificationChannel[] }).channels);
+    }
+    if (delRes?.ok) {
+      setDeliveries(((await delRes.json()) as { deliveries: NotificationDelivery[] }).deliveries);
+    }
     workspaceCache.alertsPage = {
       rules: nextRules,
       incidents: nextIncidents,
@@ -89,7 +111,6 @@ export default function AlertsPage() {
 
   async function createRule(e: React.FormEvent) {
     e.preventDefault();
-    setNotice(null);
     const res = await fetch("/api/alert-rules", {
       method: "POST",
       credentials: "include",
@@ -108,16 +129,15 @@ export default function AlertsPage() {
     });
     const body = (await res.json().catch(() => ({}))) as { message?: string };
     if (!res.ok) {
-      setNotice(body.message ?? "Failed to create alert rule");
+      showToast(body.message ?? "Failed to create alert rule", "error");
       return;
     }
     setName("");
-    setNotice("Alert rule created.");
+    showToast("Alert rule created.", "success");
     await load();
   }
 
   async function toggleRule(r: AlertRuleRow) {
-    setNotice(null);
     const res = await fetch(`/api/alert-rules/${r.id}`, {
       method: "PATCH",
       credentials: "include",
@@ -125,40 +145,119 @@ export default function AlertsPage() {
       body: JSON.stringify({ enabled: !r.enabled }),
     });
     if (res.ok) {
+      showToast(r.enabled ? "Rule disabled." : "Rule enabled.", "success");
       await load();
     } else {
       const body = (await res.json().catch(() => ({}))) as { message?: string };
-      setNotice(body.message ?? `Failed to update rule (HTTP ${res.status}).`);
+      showToast(body.message ?? `Failed to update rule (HTTP ${res.status}).`, "error");
     }
   }
 
   async function deleteRule(id: string) {
-    setNotice(null);
     const res = await fetch(`/api/alert-rules/${id}`, {
       method: "DELETE",
       credentials: "include",
       headers: { "X-CSRF-Token": user.csrfToken },
     });
     if (res.ok) {
+      showToast("Alert rule deleted.", "success");
       await load();
     } else {
       const body = (await res.json().catch(() => ({}))) as { message?: string };
-      setNotice(body.message ?? `Failed to delete rule (HTTP ${res.status}).`);
+      showToast(body.message ?? `Failed to delete rule (HTTP ${res.status}).`, "error");
     }
   }
 
   async function ackIncident(id: string) {
-    setNotice(null);
     const res = await fetch(`/api/incidents/${id}/acknowledge`, {
       method: "POST",
       credentials: "include",
       headers: { "X-CSRF-Token": user.csrfToken },
     });
     if (res.ok) {
+      showToast("Incident acknowledged.", "success");
       await load();
     } else {
       const body = (await res.json().catch(() => ({}))) as { message?: string };
-      setNotice(body.message ?? `Failed to acknowledge incident (HTTP ${res.status}).`);
+      showToast(body.message ?? `Failed to acknowledge incident (HTTP ${res.status}).`, "error");
+    }
+  }
+
+  async function createChannel(e: React.FormEvent) {
+    e.preventDefault();
+    const res = await fetch("/api/notifications/channels", {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": user.csrfToken },
+      body: JSON.stringify({
+        name: chName,
+        type: chType,
+        webhookUrl: chUrl,
+        events: ["incident.opened", "incident.resolved"],
+      }),
+    });
+    const body = (await res.json().catch(() => ({}))) as { message?: string };
+    if (!res.ok) {
+      showToast(body.message ?? `Failed to add channel (HTTP ${res.status}).`, "error");
+      return;
+    }
+    setChName("");
+    setChUrl("");
+    showToast("Notification channel added.", "success");
+    await load();
+  }
+
+  async function toggleChannel(ch: NotificationChannel) {
+    const res = await fetch(`/api/notifications/channels/${ch.id}`, {
+      method: "PATCH",
+      credentials: "include",
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": user.csrfToken },
+      body: JSON.stringify({ enabled: !ch.enabled }),
+    });
+    if (res.ok) {
+      showToast(ch.enabled ? "Channel paused." : "Channel enabled.", "success");
+      await load();
+    } else {
+      const body = (await res.json().catch(() => ({}))) as { message?: string };
+      showToast(body.message ?? "Failed to update channel.", "error");
+    }
+  }
+
+  async function testChannel(ch: NotificationChannel) {
+    showToast(`Sending test ping to ${ch.name}...`, "info");
+    const res = await fetch(`/api/notifications/channels/${ch.id}/test`, {
+      method: "POST",
+      credentials: "include",
+      headers: { "X-CSRF-Token": user.csrfToken },
+    });
+    const body = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      statusCode?: number | null;
+      errorMessage?: string | null;
+    };
+    if (res.ok && body.ok) {
+      showToast(`Test delivered to ${ch.name} (HTTP ${body.statusCode ?? 200}).`, "success");
+    } else {
+      showToast(
+        `Test failed for ${ch.name}: ${body.errorMessage ?? `HTTP ${res.status}`}`,
+        "error"
+      );
+    }
+    await load();
+  }
+
+  async function deleteChannel(id: string) {
+    const res = await fetch(`/api/notifications/channels/${id}`, {
+      method: "DELETE",
+      credentials: "include",
+      headers: { "X-CSRF-Token": user.csrfToken },
+    });
+    if (res.ok) {
+      showToast("Notification channel removed.", "success");
+      await load();
+    } else {
+      const body = (await res.json().catch(() => ({}))) as { message?: string };
+      showToast(body.message ?? "Failed to delete channel.", "error");
     }
   }
 
@@ -170,19 +269,6 @@ export default function AlertsPage() {
           Rule-based alerting with 15s evaluation ticks, recovery hysteresis, and outage freeze.
         </p>
       </div>
-
-      {notice ? (
-        <div className="sp-fade-up flex items-center justify-between gap-2 rounded-lg border border-[var(--hairline-strong)] bg-[var(--surface-raised)] px-4 py-2.5 text-xs text-[var(--ink)]">
-          <span>{notice}</span>
-          <button
-            type="button"
-            onClick={() => setNotice(null)}
-            className="shrink-0 text-[var(--ink-faint)] hover:text-[var(--ink)]"
-          >
-            Dismiss
-          </button>
-        </div>
-      ) : null}
 
       {/* ALERT RULES */}
       <section className="sp-card p-5">
@@ -388,6 +474,156 @@ export default function AlertsPage() {
             </tbody>
           </table>
         </div>
+      </section>
+
+      {/* NOTIFICATION CHANNELS */}
+      <section className="sp-card p-5">
+        <h2 className="text-base font-medium text-[var(--ink)]">
+          Notification channels ({channels.length})
+        </h2>
+        <p className="mt-1 text-xs text-[var(--ink-muted)]">
+          Send automatic Discord, Slack, or generic JSON webhook alerts whenever an incident opens
+          or resolves.
+        </p>
+
+        {isAdmin ? (
+          <form onSubmit={(e) => void createChannel(e)} className="mt-4 flex flex-wrap gap-2">
+            <input
+              required
+              value={chName}
+              onChange={(e) => setChName(e.target.value)}
+              placeholder="Channel name (e.g. Ops Discord)"
+              className="sp-input w-full sm:w-52"
+            />
+            <select
+              value={chType}
+              onChange={(e) => setChType(e.target.value as NotificationChannelType)}
+              className="sp-input"
+            >
+              <option value="discord">Discord</option>
+              <option value="slack">Slack</option>
+              <option value="webhook">JSON Webhook</option>
+            </select>
+            <input
+              type="url"
+              required
+              value={chUrl}
+              onChange={(e) => setChUrl(e.target.value)}
+              placeholder="https://discord.com/api/webhooks/..."
+              className="sp-input w-full flex-1 font-mono sm:min-w-[260px]"
+            />
+            <button type="submit" className="sp-btn-primary">
+              Add channel
+            </button>
+          </form>
+        ) : null}
+
+        <div className="mt-4 overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="border-b border-[var(--hairline)] text-[10px] uppercase tracking-wider text-[var(--ink-faint)]">
+              <tr>
+                <th className="py-2 pr-3">Name</th>
+                <th className="py-2 pr-3">Type</th>
+                <th className="py-2 pr-3">Destination</th>
+                <th className="py-2 pr-3">Status</th>
+                {isAdmin ? <th className="py-2 text-right">Actions</th> : null}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[var(--hairline)]">
+              {channels.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="py-5 text-center text-[var(--ink-faint)]">
+                    No notification channels configured yet.
+                  </td>
+                </tr>
+              ) : (
+                channels.map((ch) => (
+                  <tr key={ch.id}>
+                    <td className="py-2.5 pr-3 font-medium text-[var(--ink)]">{ch.name}</td>
+                    <td className="py-2.5 pr-3 uppercase text-[var(--accent-strong)]">{ch.type}</td>
+                    <td className="py-2.5 pr-3 font-mono text-[var(--ink-muted)]">{ch.webhookPreview}</td>
+                    <td className="py-2.5 pr-3">
+                      <span
+                        className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${
+                          ch.enabled
+                            ? "border-[rgba(70,168,122,0.4)] bg-[rgba(70,168,122,0.1)] text-[#8fd4b2]"
+                            : "border-[var(--hairline-strong)] bg-[var(--surface-raised)] text-[var(--ink-faint)]"
+                        }`}
+                      >
+                        {ch.enabled ? "ON" : "OFF"}
+                      </span>
+                    </td>
+                    {isAdmin ? (
+                      <td className="space-x-2 whitespace-nowrap py-2.5 text-right">
+                        <button
+                          type="button"
+                          onClick={() => void testChannel(ch)}
+                          className="sp-btn-secondary !px-2.5 !py-1 !text-[11px]"
+                        >
+                          Send test
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void toggleChannel(ch)}
+                          className="sp-btn-secondary !px-2.5 !py-1 !text-[11px]"
+                        >
+                          {ch.enabled ? "Pause" : "Enable"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void deleteChannel(ch.id)}
+                          className="sp-btn-danger"
+                        >
+                          Delete
+                        </button>
+                      </td>
+                    ) : null}
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        {deliveries.length > 0 ? (
+          <div className="mt-6 border-t border-[var(--hairline)] pt-4">
+            <h3 className="text-xs font-medium text-[var(--ink-muted)]">Recent delivery log</h3>
+            <div className="mt-2 max-h-48 overflow-auto">
+              <table className="w-full text-left font-mono text-[11px]">
+                <thead className="text-[10px] uppercase tracking-wider text-[var(--ink-faint)]">
+                  <tr>
+                    <th className="py-1.5 pr-3">Time</th>
+                    <th className="py-1.5 pr-3">Channel</th>
+                    <th className="py-1.5 pr-3">Event</th>
+                    <th className="py-1.5 pr-3">Result</th>
+                    <th className="py-1.5 text-right">Latency</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--hairline)]">
+                  {deliveries.map((d) => (
+                    <tr key={d.id}>
+                      <td className="whitespace-nowrap py-1.5 pr-3 text-[var(--ink-faint)]">
+                        {new Date(d.createdAt).toLocaleString()}
+                      </td>
+                      <td className="py-1.5 pr-3 text-[var(--ink)]">{d.channelName ?? "—"}</td>
+                      <td className="py-1.5 pr-3 text-[var(--ink-muted)]">{d.eventType}</td>
+                      <td className="py-1.5 pr-3">
+                        <span className={d.ok ? "text-[#8fd4b2]" : "text-[#f0a5a5]"}>
+                          {d.ok
+                            ? `OK (${d.statusCode ?? 200})`
+                            : d.errorMessage ?? `Failed (${d.statusCode ?? "ERR"})`}
+                        </span>
+                      </td>
+                      <td className="py-1.5 text-right text-[var(--ink-faint)]">
+                        {d.durationMs !== null ? `${d.durationMs}ms` : "—"}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : null}
       </section>
     </div>
   );
