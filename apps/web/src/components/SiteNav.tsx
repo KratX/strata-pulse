@@ -30,9 +30,6 @@ export function SiteNav({ overlay = false }: { overlay?: boolean }) {
           <Link href="/#timeline" className="hover:text-[var(--ink)]">
             Incidents
           </Link>
-          <Link href="/pricing" className="hover:text-[var(--ink)]">
-            Pricing
-          </Link>
           <Link href="/docs" className="hover:text-[var(--ink)]">
             Docs
           </Link>
@@ -75,9 +72,6 @@ export function SiteNav({ overlay = false }: { overlay?: boolean }) {
             </Link>
             <Link href="/#timeline" onClick={() => setOpen(false)}>
               Incidents
-            </Link>
-            <Link href="/pricing" onClick={() => setOpen(false)}>
-              Pricing
             </Link>
             <Link href="/docs" onClick={() => setOpen(false)}>
               Docs

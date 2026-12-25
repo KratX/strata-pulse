@@ -111,9 +111,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
           <div className="border-b border-[var(--hairline)] px-5 py-3.5">
             <p className="truncate text-sm font-medium text-[var(--ink)]">{user.workspaceName}</p>
-            <p className="mt-0.5 text-xs text-[var(--ink-faint)]">
-              {user.role} · Free plan
-            </p>
+            <p className="mt-0.5 text-xs text-[var(--ink-faint)]">{user.role}</p>
           </div>
 
           <nav className="flex flex-1 flex-col gap-1 p-3">

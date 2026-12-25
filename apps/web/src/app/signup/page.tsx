@@ -97,8 +97,7 @@ export default function SignupPage() {
             <div>
               <h1 className="ts-title text-3xl text-[var(--ink)]">Create workspace</h1>
               <p className="mt-2 text-sm text-[var(--ink-muted)]">
-                Free plan ($0/month, no card required). Each workspace is isolated with its own API
-                keys and probes.
+                Each workspace is isolated with its own API keys and probes.
               </p>
             </div>
 

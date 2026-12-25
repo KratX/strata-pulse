@@ -7,8 +7,8 @@ export function SiteFooter() {
         <div className="max-w-sm">
           <p className="text-[16px] font-semibold text-[var(--ink)]">StrataPulse</p>
           <p className="mt-2 text-sm leading-relaxed text-[var(--ink-muted)]">
-            Free cloud observability built on OpenTelemetry, Prometheus, Grafana Loki, PostgreSQL,
-            and uPlot.
+            Cloud observability built on OpenTelemetry, Prometheus, Grafana Loki, PostgreSQL, and
+            uPlot.
           </p>
         </div>
 
@@ -17,9 +17,6 @@ export function SiteFooter() {
             <span className="font-medium text-[var(--ink)]">Product</span>
             <Link href="/app" className="hover:text-[var(--ink)]">
               Open console
-            </Link>
-            <Link href="/pricing" className="hover:text-[var(--ink)]">
-              Pricing
             </Link>
             <Link href="/signup" className="hover:text-[var(--ink)]">
               Create workspace

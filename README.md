@@ -8,7 +8,6 @@ A **free-forever, multi-tenant SaaS cloud observability platform** built on open
 
 ### Public SaaS Website
 - **`/`** — Flagship landing page with interactive Canvas2D preview, open-standards architecture strip, features, and OTLP quickstart
-- **`/pricing`** — Free Forever (`$0/mo`) plan limits & self-hosted option
 - **`/docs`** — Developer integration guide (OTLP ingestion, label allowlist, secret redaction, alerting)
 - **`/signup`** — Self-serve account & isolated workspace creation (returns a one-time `sp_live_...` ingest key)
 - **`/login`** — Email/password sign-in + **1-Click Live Demo**
@@ -18,12 +17,12 @@ A **free-forever, multi-tenant SaaS cloud observability platform** built on open
 - **`/app`** — Live 60 FPS uPlot console, snapshot histogram, always-live incident strip, virtualized log tail, cross-signal drill-down, Pipeline Health drawer, and demo fault trigger
 - **`/app/services`** — Create/delete monitored services and regional HTTP probes
 - **`/app/alerts`** — Create/toggle/delete alert rules (with hysteresis & `eval_frozen`) and inspect/acknowledge incidents
-- **`/app/settings`** — Workspace rename, Free Forever usage meters, SHA-256 hashed **OTLP Ingest API Keys** (`POST /api/ingest/metrics|logs`), **Send Sample OTLP Event**, team members (RBAC), and immutable audit log
+- **`/app/settings`** — Workspace rename, usage meters, SHA-256 hashed **OTLP Ingest API Keys** (`POST /api/ingest/metrics|logs`), **Send Sample OTLP Event**, team members (RBAC), and immutable audit log
 
-## Free Forever Quotas (Server-Enforced)
+## Workspace Quotas (Server-Enforced)
 
 - `20` monitored services • `25` regional HTTP probes • `25` alert rules • `10` active API keys • `10` team members
-- `7d` Prometheus metrics retention • `72h` Loki log retention • `$0/month` forever
+- `7d` Prometheus metrics retention • `72h` Loki log retention
 
 ## What Is Real vs. Simulated
 
@@ -36,7 +35,7 @@ A **free-forever, multi-tenant SaaS cloud observability platform** built on open
 
 ## Verified Live Results (2026-12-25)
 
-- **All 11 Next.js routes** return `200` on production build (`/` `1.53 kB`, `/app` `31.9 kB` / `147 kB` First Load JS).
+- **All 10 Next.js routes** return `200` on production build (`/` `1.53 kB`, `/app` `31.9 kB` / `147 kB` First Load JS).
 - **Multi-tenant security verified:** Signup isolation (`0` demo services/logs visible), anti-spoofing ingest (`workspace_id: "demo"` overwritten by owning tenant slug), secret redaction (`0` leaks), API key revocation (`401`).
 - **Performance (5 concurrent clients, `n=50`):** `/api/metrics/latency` **`9.2 ms` p95**, `/api/metrics/throughput` **`9.7 ms` p95**, `/api/logs` **`17.6 ms` p95** (with `2s` `SingleFlightCache`), fault-to-incident lag **`20.1 s`**.
 

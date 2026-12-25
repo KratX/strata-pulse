@@ -1,5 +1,4 @@
 import Link from "next/link";
-import { FREE_TIER_QUOTAS } from "@stratapulse/contracts";
 import { SiteNav } from "@/components/SiteNav";
 import { SiteFooter } from "@/components/SiteFooter";
 import { HeroPreviewCanvas } from "@/components/HeroPreviewCanvas";
@@ -195,7 +194,7 @@ export default function LandingPage() {
           </Reveal>
         </section>
 
-        {/* 8. OUTPUT — Free tier terms right beside the action */}
+        {/* 8. OUTPUT — Action & workspace details */}
         <section className="border-t border-[var(--hairline)] py-24 md:py-32">
           <Reveal>
             <div className="max-w-2xl">
@@ -203,11 +202,8 @@ export default function LandingPage() {
                 Start monitoring your site today.
               </h2>
               <p className="mt-5 text-[16px] leading-relaxed text-[var(--ink-muted)]">
-                Free plan: $0/month, no card required. Includes up to {FREE_TIER_QUOTAS.maxServices}{" "}
-                services, {FREE_TIER_QUOTAS.maxProbes} HTTP probes, {FREE_TIER_QUOTAS.maxAlertRules}{" "}
-                alert rules, {FREE_TIER_QUOTAS.maxApiKeys} API keys, and{" "}
-                {FREE_TIER_QUOTAS.maxMembers} members per workspace. Hosted retention is 14 days on
-                Grafana Cloud Free.
+                Create an isolated workspace with its own ingest API keys, regional HTTP probes,
+                alert rules, and redacted log tail. Hosted retention is 14 days on Grafana Cloud.
               </p>
               <div className="mt-8 flex flex-wrap gap-4">
                 <Link href="/signup" className="ts-button">

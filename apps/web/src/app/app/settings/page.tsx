@@ -237,8 +237,7 @@ export default function SettingsPage() {
         <div>
           <h1 className="text-2xl font-semibold text-white">Workspace Settings &amp; API Keys</h1>
           <p className="mt-1 text-sm text-slate-400">
-            Tenant slug: <code className="text-sky-300">{user.workspaceSlug}</code> • Plan:{" "}
-            <strong className="text-emerald-300">Free Forever ($0/mo)</strong>
+            Tenant slug: <code className="text-sky-300">{user.workspaceSlug}</code>
           </p>
         </div>
         {canSendSample ? (
@@ -261,7 +260,7 @@ export default function SettingsPage() {
       {/* PLAN QUOTAS */}
       <section className="rounded-xl border border-slate-800 bg-slate-950/70 p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-base font-semibold text-white">Free Forever Usage</h2>
+          <h2 className="text-base font-semibold text-white">Workspace Usage</h2>
           {isAdmin ? (
             <form onSubmit={(e) => void renameWorkspace(e)} className="flex flex-wrap gap-2">
               <input
