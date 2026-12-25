@@ -3,8 +3,8 @@
 import { useEffect, useRef } from "react";
 
 /**
- * Interactive illustrative Canvas2D telemetry waveform preview for the public landing page.
- * Explicitly labeled as an interactive preview in the UI (never disguised as production SLA).
+ * Subtle matte oscilloscope waveform crossing the spectrum axis join.
+ * Respects prefers-reduced-motion (renders a still frame).
  */
 export function HeroPreviewCanvas() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -17,13 +17,13 @@ export function HeroPreviewCanvas() {
 
     const prefersReduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     let rafId = 0;
-    let phase = 0;
+    let phase = 0.6;
 
     const draw = () => {
-      const dpr = window.devicePixelRatio || 1;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const rect = canvas.getBoundingClientRect();
-      const w = Math.max(300, Math.floor(rect.width));
-      const h = 190;
+      const w = Math.max(320, Math.floor(rect.width));
+      const h = Math.max(240, Math.floor(rect.height));
       if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
         canvas.width = w * dpr;
         canvas.height = h * dpr;
@@ -31,60 +31,53 @@ export function HeroPreviewCanvas() {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, w, h);
 
-      // Subtle grid
-      ctx.strokeStyle = "rgba(148,163,184,0.08)";
+      // Hairline horizontal reference grid
+      ctx.strokeStyle = "rgba(203, 213, 225, 0.06)";
       ctx.lineWidth = 1;
-      for (let y = 30; y < h; y += 38) {
+      for (let i = 1; i < 6; i += 1) {
+        const y = Math.round((h / 6) * i) + 0.5;
         ctx.beginPath();
         ctx.moveTo(0, y);
         ctx.lineTo(w, y);
         ctx.stroke();
       }
-      for (let x = 0; x < w; x += 64) {
-        ctx.beginPath();
-        ctx.moveTo(x, 0);
-        ctx.lineTo(x, h);
-        ctx.stroke();
-      }
 
-      const drawWave = (
+      const drawTrace = (
         color: string,
-        fill: string | null,
+        lineWidth: number,
+        baseline: number,
         amp: number,
-        base: number,
         freq: number,
         offset: number,
         dashed = false
       ) => {
         ctx.save();
         ctx.beginPath();
-        if (dashed) ctx.setLineDash([4, 4]);
+        if (dashed) ctx.setLineDash([5, 6]);
         for (let x = 0; x <= w; x += 3) {
+          const norm = x / w;
           const t = x * freq + phase + offset;
-          const spike = Math.exp(-Math.pow((x / w - 0.68) * 14, 2)) * amp * 1.6;
-          const y = base - Math.sin(t) * amp - Math.cos(t * 2.1) * (amp * 0.35) - spike;
+          const hump = Math.exp(-Math.pow((norm - 0.56) * 10, 2)) * amp * 2.1;
+          const y =
+            baseline -
+            Math.sin(t) * amp -
+            Math.cos(t * 2.3) * (amp * 0.28) -
+            hump;
           if (x === 0) ctx.moveTo(x, y);
           else ctx.lineTo(x, y);
         }
         ctx.strokeStyle = color;
-        ctx.lineWidth = 2;
+        ctx.lineWidth = lineWidth;
         ctx.stroke();
-        if (fill) {
-          ctx.lineTo(w, h);
-          ctx.lineTo(0, h);
-          ctx.closePath();
-          ctx.fillStyle = fill;
-          ctx.fill();
-        }
         ctx.restore();
       };
 
-      drawWave("#38bdf8", "rgba(56,189,248,0.08)", 10, 145, 0.018, 0);
-      drawWave("#f59e0b", null, 14, 112, 0.018, 0.8);
-      drawWave("#fb7185", null, 18, 82, 0.018, 1.5, true);
+      drawTrace("rgba(91, 164, 199, 0.55)", 1.6, h * 0.72, 9, 0.011, 0);
+      drawTrace("rgba(212, 155, 66, 0.65)", 1.5, h * 0.58, 12, 0.011, 1.1);
+      drawTrace("rgba(216, 101, 101, 0.45)", 1.25, h * 0.45, 14, 0.011, 2.0, true);
 
       if (!prefersReduced) {
-        phase += 0.025;
+        phase += 0.009;
         rafId = requestAnimationFrame(draw);
       }
     };
@@ -96,43 +89,10 @@ export function HeroPreviewCanvas() {
   }, []);
 
   return (
-    <div className="overflow-hidden rounded-2xl border border-slate-800 bg-[#070e1d] shadow-2xl shadow-sky-950/30">
-      <div className="flex items-center justify-between border-b border-slate-800/90 px-4 py-2.5 text-[11px]">
-        <div className="flex items-center gap-2">
-          <span className="h-2.5 w-2.5 rounded-full bg-rose-500/70" />
-          <span className="h-2.5 w-2.5 rounded-full bg-amber-400/70" />
-          <span className="h-2.5 w-2.5 rounded-full bg-emerald-400/70" />
-          <span className="ml-2 font-mono text-slate-400">stratapulse / console / prod</span>
-        </div>
-        <span className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 font-mono text-[10px] text-slate-400">
-          Interactive canvas preview
-        </span>
-      </div>
-      <div className="grid gap-3 border-b border-slate-800/70 px-4 py-3 sm:grid-cols-3">
-        <div className="rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2">
-          <p className="text-[10px] uppercase tracking-wider text-slate-500">API Latency (p95)</p>
-          <p className="mt-0.5 font-mono text-sm font-semibold text-amber-300">9.2 ms</p>
-        </div>
-        <div className="rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2">
-          <p className="text-[10px] uppercase tracking-wider text-slate-500">Logs Query (p95)</p>
-          <p className="mt-0.5 font-mono text-sm font-semibold text-sky-300">17.6 ms</p>
-        </div>
-        <div className="rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2">
-          <p className="text-[10px] uppercase tracking-wider text-slate-500">Alert Detection</p>
-          <p className="mt-0.5 font-mono text-sm font-semibold text-emerald-300">≤ 25 s</p>
-        </div>
-      </div>
-      <div className="px-4 py-3">
-        <canvas ref={canvasRef} className="block h-[190px] w-full" />
-        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 font-mono text-[10px] text-slate-500">
-          <div className="flex items-center gap-4">
-            <span className="text-sky-300">● p50</span>
-            <span className="text-amber-300">● p95</span>
-            <span className="text-rose-300">--- p99</span>
-          </div>
-          <span>OTLP → OTel (OTTL Redact) → Prometheus / Loki → SSE → uPlot</span>
-        </div>
-      </div>
-    </div>
+    <canvas
+      ref={canvasRef}
+      aria-hidden="true"
+      className="pointer-events-none absolute inset-0 h-full w-full"
+    />
   );
 }

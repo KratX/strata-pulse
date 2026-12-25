@@ -37,7 +37,7 @@ export default function SignupPage() {
         starterApiKey?: StarterKey;
       };
       if (!res.ok) {
-        setError(body.message ?? `Signup failed (HTTP ${res.status})`);
+        setError(body.message ?? `Could not create workspace (HTTP ${res.status}).`);
         return;
       }
       if (body.starterApiKey) {
@@ -46,7 +46,7 @@ export default function SignupPage() {
         router.push("/app");
       }
     } catch {
-      setError("API unreachable — ensure `pnpm dev:api` is running.");
+      setError("Could not reach the API. Check your connection and try again.");
     } finally {
       setBusy(false);
     }
@@ -60,59 +60,54 @@ export default function SignupPage() {
   }
 
   return (
-    <div className="min-h-screen bg-[#050914] text-slate-100">
+    <div className="min-h-screen bg-[var(--paper)] text-[var(--ink)]">
       <SiteNav />
-      <main className="mx-auto flex max-w-md flex-col gap-6 px-6 py-16">
+      <main className="mx-auto flex max-w-md flex-col gap-6 px-6 py-20">
         {starterKey ? (
-          <div className="flex flex-col gap-5 rounded-2xl border border-emerald-500/40 bg-slate-950/80 p-6">
+          <div className="flex flex-col gap-5 rounded-xl border border-[var(--hairline-strong)] bg-[var(--surface-raised)] p-6">
             <div>
-              <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
-                Workspace Created
-              </span>
-              <h1 className="mt-3 text-xl font-semibold text-white">Save your ingest API key</h1>
-              <p className="mt-1.5 text-xs text-slate-400">
-                For security, we only store a SHA-256 hash. Copy this key now — it will not be shown
-                again.
+              <h1 className="ts-title text-2xl text-[var(--ink)]">Save your API key</h1>
+              <p className="mt-2 text-sm leading-relaxed text-[var(--ink-muted)]">
+                Only a SHA-256 hash is stored in the database. Copy this key now because it will not
+                appear again.
               </p>
             </div>
-            <div className="flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-900 p-3">
-              <code className="flex-1 truncate font-mono text-xs text-emerald-300">
+            <div className="flex items-center gap-2 rounded-lg border border-[var(--hairline-strong)] bg-[#080d14] p-3">
+              <code className="flex-1 truncate font-mono text-xs text-[#8fd4b2]">
                 {starterKey.key}
               </code>
               <button
                 type="button"
                 onClick={() => void copyKey()}
-                className="rounded border border-slate-600 bg-slate-800 px-2.5 py-1 text-xs font-medium text-white hover:bg-slate-700"
+                className="rounded border border-[var(--hairline-strong)] px-3 py-1 text-xs text-[var(--ink)] hover:bg-white/5"
               >
-                {copied ? "Copied!" : "Copy"}
+                {copied ? "Copied" : "Copy key"}
               </button>
             </div>
             <button
               type="button"
               onClick={() => router.push("/app/settings")}
-              className="rounded-lg bg-sky-500 px-4 py-2.5 text-sm font-semibold text-slate-950 hover:bg-sky-400"
+              className="ts-button w-full"
             >
-              Open Workspace &amp; Send Sample Event →
+              Open settings
             </button>
           </div>
         ) : (
           <>
-            <div className="text-center">
-              <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-0.5 text-[11px] font-semibold text-emerald-300">
-                Free Forever • $0/month
-              </span>
-              <h1 className="mt-3 text-2xl font-semibold text-white">Create your workspace</h1>
-              <p className="mt-1.5 text-sm text-slate-400">
-                Isolated multi-tenant telemetry in seconds. No credit card needed.
+            <div>
+              <h1 className="ts-title text-3xl text-[var(--ink)]">Create workspace</h1>
+              <p className="mt-2 text-sm text-[var(--ink-muted)]">
+                Free plan ($0/month, no card required). Each workspace is isolated with its own API
+                keys and probes.
               </p>
             </div>
 
             <form
               onSubmit={(e) => void handleSignup(e)}
-              className="flex flex-col gap-4 rounded-2xl border border-slate-800 bg-slate-950/70 p-6"
+              className="flex flex-col gap-4 rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-6"
             >
-              <label className="flex flex-col gap-1.5 text-xs text-slate-300">
-                Workspace Name
+              <label className="flex flex-col gap-1.5 text-sm text-[var(--ink)]">
+                Workspace name
                 <input
                   type="text"
                   required
@@ -121,45 +116,44 @@ export default function SignupPage() {
                   value={workspaceName}
                   onChange={(e) => setWorkspaceName(e.target.value)}
                   placeholder="Acme Engineering"
-                  className="rounded-md border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white focus:border-sky-400 focus:outline-none"
+                  className="rounded-md border border-[var(--hairline-strong)] bg-[#080d14] px-3 py-2 text-sm text-[var(--ink)] placeholder:text-[var(--ink-faint)] focus:border-[var(--accent)] focus:outline-none"
                 />
               </label>
-              <label className="flex flex-col gap-1.5 text-xs text-slate-300">
-                Work Email
+              <label className="flex flex-col gap-1.5 text-sm text-[var(--ink)]">
+                Email
                 <input
                   type="email"
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="you@company.com"
-                  className="rounded-md border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white focus:border-sky-400 focus:outline-none"
+                  className="rounded-md border border-[var(--hairline-strong)] bg-[#080d14] px-3 py-2 text-sm text-[var(--ink)] placeholder:text-[var(--ink-faint)] focus:border-[var(--accent)] focus:outline-none"
                 />
               </label>
-              <label className="flex flex-col gap-1.5 text-xs text-slate-300">
-                Password (min 8 characters)
+              <label className="flex flex-col gap-1.5 text-sm text-[var(--ink)]">
+                Password (8+ characters)
                 <input
                   type="password"
                   required
                   minLength={8}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="rounded-md border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white focus:border-sky-400 focus:outline-none"
+                  className="rounded-md border border-[var(--hairline-strong)] bg-[#080d14] px-3 py-2 text-sm text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
                 />
               </label>
               <button
                 type="submit"
                 disabled={busy}
-                className="rounded-md bg-sky-500 px-4 py-2.5 text-sm font-semibold text-slate-950 hover:bg-sky-400 disabled:opacity-50"
+                className="ts-button mt-1 w-full disabled:opacity-60"
               >
-                {busy ? "Creating workspace..." : "Start Free"}
+                {busy ? "Creating..." : "Create workspace"}
               </button>
-              {error ? <p className="text-xs text-rose-400">{error}</p> : null}
+              {error ? <p className="text-sm text-[#f0a5a5]">{error}</p> : null}
             </form>
 
-            <p className="text-center text-xs text-slate-400">
+            <p className="text-center text-sm text-[var(--ink-muted)]">
               Already have an account?{" "}
-              <Link href="/login" className="font-medium text-sky-400 hover:underline">
+              <Link href="/login" className="text-[var(--accent-strong)] hover:underline">
                 Sign in
               </Link>
             </p>

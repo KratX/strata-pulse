@@ -5,50 +5,48 @@ import { SiteFooter } from "@/components/SiteFooter";
 
 export default function DocsPage() {
   return (
-    <div className="min-h-screen bg-[#050914] text-slate-100">
+    <div className="min-h-screen bg-[var(--paper)] text-[var(--ink)]">
       <SiteNav />
-      <main className="mx-auto max-w-4xl px-6 py-16">
-        <p className="text-xs font-semibold uppercase tracking-[0.2em] text-sky-400">
-          Documentation
-        </p>
-        <h1 className="mt-2 text-3xl font-semibold tracking-tight text-white">
-          Developer Integration Guide
-        </h1>
-        <p className="mt-2 text-sm text-slate-400">
-          Send OpenTelemetry metrics and structured logs into your free StrataPulse workspace in
-          minutes.
+      <main className="mx-auto max-w-3xl px-6 py-20 md:py-24">
+        <h1 className="ts-title text-4xl text-[var(--ink)] sm:text-5xl">Documentation</h1>
+        <p className="mt-4 text-[16px] leading-relaxed text-[var(--ink-muted)]">
+          Connect a website, verify incoming logs, and set up uptime checks in a few minutes.
         </p>
 
-        <div className="mt-10 space-y-12 text-sm leading-relaxed text-slate-300">
-          <section id="quickstart" className="space-y-3">
-            <h2 className="text-xl font-semibold text-white">1. Quickstart</h2>
-            <ol className="list-decimal space-y-1.5 pl-5">
+        <div className="mt-14 space-y-14 text-[15px] leading-relaxed text-[var(--ink-muted)]">
+          <section id="quickstart" className="space-y-4 border-t border-[var(--hairline)] pt-10">
+            <h2 className="text-2xl font-medium text-[var(--ink)]">Quickstart</h2>
+            <ol className="list-decimal space-y-2 pl-5">
               <li>
-                <Link href="/signup" className="text-sky-400 hover:underline">
-                  Create a free workspace
+                <Link href="/signup" className="text-[var(--accent-strong)] hover:underline">
+                  Create a workspace
                 </Link>{" "}
-                — you automatically get a starter ingest key (`sp_live_...`).
+                and save the <code className="text-[var(--ink)]">sp_live_...</code> key shown once
+                after signup.
               </li>
               <li>
-                Open <strong>Settings → Send Sample Event</strong> to push a real metric + redacted
-                log through OpenTelemetry Collector into your isolated workspace.
+                Open <strong>Services &amp; Probes</strong>, add a service, and enter your public{" "}
+                <code className="text-[var(--ink)]">https://</code> URL with a{" "}
+                <code className="text-[var(--ink)]">3000</code> ms timeout.
               </li>
               <li>
-                Inspect live charts in the <Link href="/app" className="text-sky-400 hover:underline">Console</Link>{" "}
-                and configure HTTP probes &amp; alert rules.
+                Open <strong>Settings &amp; Keys</strong> and click{" "}
+                <strong>Send sample event</strong> to verify logs arrive in the live console.
               </li>
             </ol>
           </section>
 
-          <section id="otlp" className="space-y-3">
-            <h2 className="text-xl font-semibold text-white">2. Multi-Tenant OTLP Ingestion</h2>
-            <p className="text-slate-400">
-              Send standard OTLP/HTTP JSON payloads to `/api/ingest/metrics` or `/api/ingest/logs`
-              with your workspace API key. StrataPulse automatically validates the key and enforces
-              `workspace_id` server-side so tenants cannot spoof one another.
+          <section id="otlp" className="space-y-4 border-t border-[var(--hairline)] pt-10">
+            <h2 className="text-2xl font-medium text-[var(--ink)]">Send logs over HTTP</h2>
+            <p>
+              Send OTLP/HTTP JSON payloads to{" "}
+              <code className="text-[var(--ink)]">POST /api/ingest/logs</code> from your backend
+              (never from browser JavaScript). StrataPulse overwrites{" "}
+              <code className="text-[var(--ink)]">workspace_id</code> using your API key so tenants
+              cannot write into another workspace.
             </p>
-            <pre className="overflow-x-auto rounded-xl border border-slate-800 bg-slate-950 p-4 font-mono text-xs text-sky-200">
-{`POST /api/ingest/logs
+            <pre className="overflow-x-auto rounded-xl border border-[var(--hairline)] bg-[#080d14] p-5 font-mono text-[12.5px] leading-6 text-[#c7dae6]">
+{`POST https://strata-pulse-mu.vercel.app/api/ingest/logs
 Authorization: Bearer sp_live_YOUR_KEY
 Content-Type: application/json
 
@@ -73,18 +71,19 @@ Content-Type: application/json
             </pre>
           </section>
 
-          <section id="cardinality" className="space-y-3">
-            <h2 className="text-xl font-semibold text-white">3. Label Cardinality Allowlist</h2>
-            <p className="text-slate-400">
-              Keep indexed labels strictly bounded to prevent TSDB explosions. High-cardinality
-              fields (`request_id`, `trace_id`, `user_id`, `url_path`, `client_ip`) belong inside
-              the JSON log body only.
+          <section id="cardinality" className="space-y-4 border-t border-[var(--hairline)] pt-10">
+            <h2 className="text-2xl font-medium text-[var(--ink)]">Allowed indexed labels</h2>
+            <p>
+              Keep indexed labels small and predictable. Put high-cardinality values like{" "}
+              <code className="text-[var(--ink)]">request_id</code>,{" "}
+              <code className="text-[var(--ink)]">user_id</code>, or{" "}
+              <code className="text-[var(--ink)]">url_path</code> inside the JSON log body only.
             </p>
             <div className="flex flex-wrap gap-2">
               {INDEXED_LABEL_ALLOWLIST.map((lbl) => (
                 <code
                   key={lbl}
-                  className="rounded border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs text-emerald-300"
+                  className="rounded border border-[var(--hairline-strong)] bg-[var(--surface)] px-2.5 py-1 text-xs text-[var(--ink)]"
                 >
                   {lbl}
                 </code>
@@ -92,23 +91,28 @@ Content-Type: application/json
             </div>
           </section>
 
-          <section id="redaction" className="space-y-3">
-            <h2 className="text-xl font-semibold text-white">4. Pre-Storage Secret Redaction</h2>
-            <p className="text-slate-400">
-              The OpenTelemetry Collector runs an OTTL `transform/redact` processor before logs are
-              persisted to Loki. Any JSON field or attribute matching `authorization`, `cookie`,
-              `set-cookie`, `password`, `token`, `api_key`, or `secret` is scrubbed to{" "}
-              <code className="text-amber-300">[REDACTED]</code> before storage.
+          <section id="redaction" className="space-y-4 border-t border-[var(--hairline)] pt-10">
+            <h2 className="text-2xl font-medium text-[var(--ink)]">Secret redaction</h2>
+            <p>
+              Before logs are written to Loki, StrataPulse scrubs JSON fields and attributes named{" "}
+              <code className="text-[var(--ink)]">authorization</code>,{" "}
+              <code className="text-[var(--ink)]">cookie</code>,{" "}
+              <code className="text-[var(--ink)]">set-cookie</code>,{" "}
+              <code className="text-[var(--ink)]">password</code>,{" "}
+              <code className="text-[var(--ink)]">token</code>,{" "}
+              <code className="text-[var(--ink)]">api_key</code>, and{" "}
+              <code className="text-[var(--ink)]">secret</code> to{" "}
+              <code className="text-[#8fd4b2]">[REDACTED]</code>.
             </p>
           </section>
 
-          <section id="alerts" className="space-y-3">
-            <h2 className="text-xl font-semibold text-white">5. Alerting &amp; Hysteresis</h2>
-            <p className="text-slate-400">
-              The Alert Evaluator runs every `15s` with state transitions{" "}
-              <code className="text-slate-200">ok → pending → firing → resolving → ok</code>. If
-              Prometheus is unreachable or returns `no_data`, open incidents stay frozen instead of
-              falsely resolving.
+          <section id="alerts" className="space-y-4 border-t border-[var(--hairline)] pt-10">
+            <h2 className="text-2xl font-medium text-[var(--ink)]">Alert evaluation</h2>
+            <p>
+              Rules move through{" "}
+              <code className="text-[var(--ink)]">ok → pending → firing → resolving → ok</code>.
+              Waiting for the resolve window avoids flapping after a brief recovery. If Prometheus
+              is unavailable or returns no data, open incidents stay open until metrics return.
             </p>
           </section>
         </div>

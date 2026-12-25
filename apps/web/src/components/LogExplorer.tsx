@@ -98,18 +98,16 @@ export function LogExplorer({
     <section className="flex flex-col rounded-xl border border-slate-800/90 bg-slate-950/70">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 px-4 py-3">
         <div className="flex items-center gap-2.5">
-          <h2 className="text-sm font-semibold text-white">Live Structured Logs</h2>
-          <span className="rounded border border-slate-800 bg-slate-900 px-2 py-0.5 font-mono text-[11px] text-slate-400">
+          <h2 className="text-sm font-medium text-[var(--ink)]">Structured logs</h2>
+          <span className="font-mono text-xs text-[var(--ink-faint)]">
             {filtered.length} rows
           </span>
           {paused ? (
-            <span className="rounded border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-300">
-              ❚❚ PAUSED {newWhilePaused > 0 ? `• ${newWhilePaused} new` : ""}
+            <span className="text-xs font-medium text-[#edd09d]">
+              · Paused{newWhilePaused > 0 ? ` (${newWhilePaused} new)` : ""}
             </span>
           ) : (
-            <span className="rounded border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-300">
-              ● LIVE
-            </span>
+            <span className="text-xs text-[#8fd4b2]">· Live</span>
           )}
         </div>
 

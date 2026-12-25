@@ -3,24 +3,21 @@ import { SiteFooter } from "@/components/SiteFooter";
 
 export default function TermsPage() {
   return (
-    <div className="min-h-screen bg-[#050914] text-slate-100">
+    <div className="min-h-screen bg-[var(--paper)] text-[var(--ink)]">
       <SiteNav />
-      <main className="mx-auto max-w-3xl space-y-5 px-6 py-16 text-sm leading-relaxed text-slate-300">
-        <h1 className="text-3xl font-semibold text-white">Terms of Service</h1>
-        <p className="text-xs text-slate-500">Effective date: December 25, 2026</p>
+      <main className="mx-auto max-w-3xl space-y-5 px-6 py-20 text-[15px] leading-relaxed text-[var(--ink-muted)]">
+        <h1 className="ts-title text-4xl text-[var(--ink)]">Terms</h1>
+        <p className="text-sm text-[var(--ink-faint)]">Effective December 25, 2026</p>
         <p>
-          StrataPulse is provided free of charge under a fair-use Free Forever quota model (20
-          services, 25 probes, 25 alert rules, 10 API keys, and 10 members per workspace).
+          The hosted Free plan is $0/month under fair-use limits: 20 services, 25 HTTP probes, 25
+          alert rules, 10 active API keys, and 10 workspace members.
         </p>
         <p>
-          You are responsible for ensuring telemetry submitted to your workspace complies with
-          applicable laws and does not intentionally include sensitive regulated credentials.
-          Abuse, tenant-isolation probing, or excessive request floods may result in API key
-          revocation or rate limiting.
+          Only configure uptime probes for URLs you are authorized to check. Abusive traffic or
+          attempts to bypass tenant isolation may result in API key revocation or rate limiting.
         </p>
         <p>
-          The service is offered &ldquo;as is&rdquo; without warranty or production SLA commitments
-          on free sandbox deployments.
+          Hosted free sandboxes are provided as is without a formal uptime warranty.
         </p>
       </main>
       <SiteFooter />

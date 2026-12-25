@@ -3,34 +3,125 @@
 
 :root {
   color-scheme: dark;
+  --paper: #0c121a;
+  --surface: #121a25;
+  --surface-raised: #172130;
+  --hairline: rgba(203, 213, 225, 0.12);
+  --hairline-strong: rgba(203, 213, 225, 0.22);
+  --ink: #edf1f5;
+  --ink-muted: #9aa7b8;
+  --ink-faint: #77859a;
+  --accent: #5ba4c7;
+  --accent-strong: #74b8d8;
+  --ok: #46a87a;
+  --warn: #d49b42;
+  --err: #d86565;
+  --spectrum-a: #0c121a;
+  --spectrum-b: #162b3f;
 }
 
 body {
-  background-color: #070d19;
-  color: #e2e8f0;
+  background-color: var(--paper);
+  color: var(--ink);
+  font-family: "Instrument Sans", system-ui, -apple-system, sans-serif;
   font-feature-settings: "tnum" on, "lnum" on;
+  -webkit-font-smoothing: antialiased;
 }
 
-/* Dark theme tuning for uPlot Canvas2D charts */
+.ts-title {
+  font-family: "Instrument Sans", system-ui, sans-serif;
+  font-weight: 520;
+  letter-spacing: -0.022em;
+}
+
+.ts-spectrum-bg {
+  background: linear-gradient(128deg, var(--spectrum-a) 0%, var(--spectrum-a) 44%, var(--spectrum-b) 100%);
+}
+
+@media (max-width: 760px) {
+  .ts-spectrum-bg {
+    background: linear-gradient(180deg, var(--spectrum-a) 0%, var(--spectrum-a) 52%, var(--spectrum-b) 100%);
+  }
+}
+
+.ts-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.85rem;
+  padding: 0.65rem 1.4rem;
+  border-radius: 9999px;
+  background-color: var(--ink);
+  color: var(--paper);
+  font-size: 0.95rem;
+  font-weight: 560;
+  line-height: 1.2;
+  text-decoration: none;
+  cursor: pointer;
+  transition: transform 180ms cubic-bezier(0.23, 1, 0.32, 1), background-color 180ms ease;
+}
+
+.ts-button:hover {
+  background-color: #ffffff;
+  transform: translateY(-1px);
+}
+
+.ts-button:active {
+  transform: scale(0.975);
+}
+
+.ts-button:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 3px;
+}
+
+.ts-button-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.85rem;
+  padding: 0.65rem 1.25rem;
+  border-radius: 9999px;
+  border: 1px solid var(--hairline-strong);
+  background-color: transparent;
+  color: var(--ink);
+  font-size: 0.95rem;
+  font-weight: 500;
+  line-height: 1.2;
+  text-decoration: none;
+  cursor: pointer;
+  transition: border-color 180ms ease, background-color 180ms ease;
+}
+
+.ts-button-secondary:hover {
+  border-color: rgba(237, 241, 245, 0.42);
+  background-color: rgba(237, 241, 245, 0.05);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ts-button,
+  .ts-button-secondary {
+    transition: none;
+  }
+}
+
+/* Calm uPlot styling matching instrument palette */
 .uplot {
-  font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
+  font-family: "Instrument Sans", system-ui, sans-serif;
 }
 .u-legend {
-  font-size: 11px;
-  color: #cbd5e1;
-  padding: 4px 0 0 0;
+  font-size: 12px;
+  color: var(--ink-muted);
+  padding: 6px 0 0 0;
 }
 .u-legend th,
 .u-legend td {
-  padding: 1px 6px 1px 0;
-}
-.u-legend .u-series > * {
-  vertical-align: middle;
+  padding: 1px 8px 1px 0;
 }
 .u-cursor-x,
 .u-cursor-y {
-  border-color: rgba(148, 163, 184, 0.35) !important;
+  border-color: rgba(154, 167, 184, 0.35) !important;
 }
 .u-select {
-  background: rgba(56, 189, 248, 0.14) !important;
+  background: rgba(91, 164, 199, 0.16) !important;
 }

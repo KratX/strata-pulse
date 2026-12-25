@@ -5,83 +5,64 @@ import { SiteFooter } from "@/components/SiteFooter";
 
 export default function PricingPage() {
   return (
-    <div className="min-h-screen bg-[#050914] text-slate-100">
+    <div className="min-h-screen bg-[var(--paper)] text-[var(--ink)]">
       <SiteNav />
-      <main className="mx-auto max-w-5xl px-6 py-20">
-        <div className="text-center">
-          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-sky-400">
-            Simple Pricing
-          </p>
-          <h1 className="mt-3 text-4xl font-semibold tracking-tight text-white">
-            Free forever. Zero surprise bills.
-          </h1>
-          <p className="mx-auto mt-3 max-w-xl text-sm text-slate-400">
-            StrataPulse is a free SaaS observability platform built on open standards. Create an
-            isolated workspace immediately with no credit card required.
+      <main className="mx-auto max-w-5xl px-6 py-20 md:py-24">
+        <div className="max-w-2xl">
+          <h1 className="ts-title text-4xl text-[var(--ink)] sm:text-5xl">Pricing</h1>
+          <p className="mt-4 text-[16px] leading-relaxed text-[var(--ink-muted)]">
+            StrataPulse is free to use in the hosted cloud sandbox and free to run on your own
+            server. No credit card is required.
           </p>
         </div>
 
         <div className="mt-14 grid gap-6 md:grid-cols-2">
-          <div className="flex flex-col rounded-2xl border-2 border-sky-500/60 bg-slate-950/80 p-8 shadow-xl shadow-sky-950/20">
-            <div className="flex items-center justify-between">
-              <h2 className="text-lg font-semibold text-white">{FREE_TIER_QUOTAS.planName}</h2>
-              <span className="rounded-full bg-sky-500/15 px-3 py-0.5 text-xs font-semibold text-sky-300">
-                Active Plan
-              </span>
-            </div>
-            <div className="mt-5 flex items-baseline gap-1">
-              <span className="text-5xl font-bold text-white">$0</span>
-              <span className="text-sm text-slate-400">/ month forever</span>
-            </div>
-            <p className="mt-3 text-xs text-slate-400">
-              Everything you need to monitor services, debug incidents, and stream live telemetry.
+          <section className="flex flex-col rounded-xl border border-[var(--hairline-strong)] bg-[var(--surface-raised)] p-8">
+            <h2 className="text-xl font-medium text-[var(--ink)]">Hosted Free</h2>
+            <p className="mt-4 flex items-baseline gap-2">
+              <span className="font-mono text-5xl font-medium text-[var(--ink)]">$0</span>
+              <span className="text-sm text-[var(--ink-muted)]">per month, no card required</span>
             </p>
-            <ul className="mt-6 flex-1 space-y-2.5 text-sm text-slate-200">
-              <li>✓ Up to {FREE_TIER_QUOTAS.maxServices} monitored services</li>
-              <li>✓ Up to {FREE_TIER_QUOTAS.maxProbes} regional HTTP probes</li>
-              <li>✓ Up to {FREE_TIER_QUOTAS.maxAlertRules} alert rules with hysteresis</li>
-              <li>✓ Up to {FREE_TIER_QUOTAS.maxApiKeys} hashed OTLP ingest API keys</li>
-              <li>✓ Up to {FREE_TIER_QUOTAS.maxMembers} team members with RBAC</li>
-              <li>✓ {FREE_TIER_QUOTAS.metricsRetentionDays}-day metrics &amp; {FREE_TIER_QUOTAS.logsRetentionHours}-hour log retention</li>
-              <li>✓ Pre-storage OTTL secret redaction &amp; immutable audit log</li>
+            <p className="mt-4 text-sm leading-relaxed text-[var(--ink-muted)]">
+              Runs on Vercel, Cloudflare Workers, Neon Postgres, and Grafana Cloud Free.
+            </p>
+            <ul className="mt-6 flex-1 space-y-2.5 border-t border-[var(--hairline)] pt-6 text-sm text-[var(--ink)]">
+              <li>Up to {FREE_TIER_QUOTAS.maxServices} services per workspace</li>
+              <li>Up to {FREE_TIER_QUOTAS.maxProbes} HTTP uptime probes (checked every minute)</li>
+              <li>Up to {FREE_TIER_QUOTAS.maxAlertRules} alert rules with recovery hysteresis</li>
+              <li>Up to {FREE_TIER_QUOTAS.maxApiKeys} hashed API keys</li>
+              <li>Up to {FREE_TIER_QUOTAS.maxMembers} workspace members</li>
+              <li>14-day hosted retention for metrics and logs on Grafana Cloud Free</li>
             </ul>
-            <Link
-              href="/signup"
-              className="mt-8 block rounded-lg bg-sky-500 px-4 py-3 text-center text-sm font-semibold text-slate-950 hover:bg-sky-400"
-            >
-              Start Free Workspace
-            </Link>
-          </div>
+            <div className="mt-8">
+              <Link href="/signup" className="ts-button w-full">
+                Create workspace
+              </Link>
+            </div>
+          </section>
 
-          <div className="flex flex-col rounded-2xl border border-slate-800 bg-slate-950/50 p-8">
-            <div className="flex items-center justify-between">
-              <h2 className="text-lg font-semibold text-white">Self-Hosted / Unlimited</h2>
-              <span className="rounded-full border border-slate-700 px-3 py-0.5 text-xs text-slate-400">
-                Open Architecture
-              </span>
-            </div>
-            <div className="mt-5 flex items-baseline gap-1">
-              <span className="text-5xl font-bold text-white">$0</span>
-              <span className="text-sm text-slate-400">your own infra</span>
-            </div>
-            <p className="mt-3 text-xs text-slate-400">
-              Run the exact Docker Compose stack on your own server or laptop with full control over
-              retention and quotas.
+          <section className="flex flex-col rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-8">
+            <h2 className="text-xl font-medium text-[var(--ink)]">Self-hosted</h2>
+            <p className="mt-4 flex items-baseline gap-2">
+              <span className="font-mono text-5xl font-medium text-[var(--ink)]">$0</span>
+              <span className="text-sm text-[var(--ink-muted)]">plus your own server</span>
             </p>
-            <ul className="mt-6 flex-1 space-y-2.5 text-sm text-slate-300">
-              <li>✓ Unlimited custom services, probes &amp; rules</li>
-              <li>✓ Configurable Prometheus &amp; Loki retention</li>
-              <li>✓ Loopback-bound stores with healthchecks</li>
-              <li>✓ Standalone Alert Evaluator worker (`--mode=worker`)</li>
-              <li>✓ Zero external telemetry egress</li>
+            <p className="mt-4 text-sm leading-relaxed text-[var(--ink-muted)]">
+              Deploy the full Docker Compose stack with Caddy HTTPS on any Linux VPS.
+            </p>
+            <ul className="mt-6 flex-1 space-y-2.5 border-t border-[var(--hairline)] pt-6 text-sm text-[var(--ink-muted)]">
+              <li>Full OpenTelemetry Collector with OTTL redaction</li>
+              <li>Configurable Prometheus and Loki retention</li>
+              <li>Single multiplexed SSE stream for live updates</li>
+              <li>Local-only network isolation for all databases</li>
+              <li>Standalone worker mode for alert evaluation</li>
             </ul>
-            <Link
-              href="/docs"
-              className="mt-8 block rounded-lg border border-slate-700 bg-slate-900 px-4 py-3 text-center text-sm font-medium text-slate-100 hover:bg-slate-800"
-            >
-              Read Self-Hosting Guide
-            </Link>
-          </div>
+            <div className="mt-8">
+              <Link href="/docs" className="ts-button-secondary w-full">
+                Read documentation
+              </Link>
+            </div>
+          </section>
         </div>
       </main>
       <SiteFooter />

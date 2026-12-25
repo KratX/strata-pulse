@@ -19,10 +19,10 @@ export function useWorkspaceSession(): SessionContextValue {
 }
 
 const NAV_ITEMS = [
-  { href: "/app", label: "Live Console" },
-  { href: "/app/services", label: "Services & Probes" },
-  { href: "/app/alerts", label: "Alerts & Incidents" },
-  { href: "/app/settings", label: "Settings & Keys" },
+  { href: "/app", label: "Console" },
+  { href: "/app/services", label: "Services & probes" },
+  { href: "/app/alerts", label: "Alerts & incidents" },
+  { href: "/app/settings", label: "Settings & keys" },
 ];
 
 export function AppShell({ children }: { children: React.ReactNode }) {
@@ -67,7 +67,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   if (!checked) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#070d19] text-sm text-slate-400">
+      <div className="flex min-h-screen items-center justify-center bg-[var(--paper)] text-sm text-[var(--ink-muted)]">
         Loading workspace...
       </div>
     );
@@ -75,33 +75,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   if (!user) {
     return (
-      <main className="flex min-h-screen flex-col items-center justify-center gap-5 bg-[#050914] px-6 text-center">
-        <span className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-sky-400/40 bg-sky-500/15 font-mono text-sm font-bold text-sky-300">
-          SP
-        </span>
-        <h1 className="text-2xl font-semibold text-white">Sign in to access your workspace</h1>
-        <p className="max-w-md text-sm text-slate-400">
-          Launch the live demo in one click, sign in to an existing account, or create a free
-          isolated workspace.
+      <main className="flex min-h-screen flex-col items-center justify-center gap-5 bg-[var(--paper)] px-6 text-center">
+        <h1 className="ts-title text-3xl text-[var(--ink)]">Sign in to open the console</h1>
+        <p className="max-w-md text-sm leading-relaxed text-[var(--ink-muted)]">
+          Enter the read-only demo workspace, sign in with an existing account, or create a free
+          workspace.
         </p>
         <div className="flex flex-wrap justify-center gap-3">
-          <button
-            type="button"
-            onClick={() => void enterDemo()}
-            className="rounded-lg bg-sky-500 px-5 py-2.5 text-sm font-semibold text-slate-950 hover:bg-sky-400"
-          >
-            Enter Demo Mode
+          <button type="button" onClick={() => void enterDemo()} className="ts-button">
+            Open live demo
           </button>
-          <Link
-            href="/signup"
-            className="rounded-lg border border-emerald-500/50 bg-emerald-500/10 px-5 py-2.5 text-sm font-medium text-emerald-200 hover:bg-emerald-500/20"
-          >
-            Start Free
+          <Link href="/signup" className="ts-button-secondary">
+            Create workspace
           </Link>
-          <Link
-            href="/login"
-            className="rounded-lg border border-slate-700 bg-slate-900 px-5 py-2.5 text-sm font-medium text-slate-200 hover:bg-slate-800"
-          >
+          <Link href="/login" className="ts-button-secondary">
             Sign in
           </Link>
         </div>
@@ -111,28 +98,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <SessionContext.Provider value={{ user, refreshUser }}>
-      <div className="flex min-h-screen bg-[#070d19] text-slate-100">
-        {/* Sidebar */}
-        <aside className="hidden w-60 shrink-0 flex-col border-r border-slate-800/90 bg-[#050914] md:flex">
-          <div className="flex h-14 items-center gap-2.5 border-b border-slate-800/80 px-4">
-            <Link href="/" className="flex items-center gap-2">
-              <span className="inline-flex h-6 w-6 items-center justify-center rounded border border-sky-400/40 bg-sky-500/15 font-mono text-[10px] font-bold text-sky-300">
-                SP
-              </span>
-              <span className="text-xs font-bold tracking-[0.18em] text-white">STRATAPULSE</span>
+      <div className="flex min-h-screen bg-[var(--paper)] text-[var(--ink)]">
+        <aside className="hidden w-60 shrink-0 flex-col border-r border-[var(--hairline)] bg-[#090e15] md:flex">
+          <div className="flex h-14 items-center border-b border-[var(--hairline)] px-5">
+            <Link href="/" className="text-[15px] font-semibold tracking-[-0.01em] text-[var(--ink)]">
+              StrataPulse
             </Link>
           </div>
 
-          <div className="border-b border-slate-800/80 px-4 py-3">
-            <p className="truncate text-xs font-semibold text-white">{user.workspaceName}</p>
-            <div className="mt-1 flex items-center gap-1.5">
-              <span className="rounded border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-medium uppercase text-sky-300">
-                {user.role}
-              </span>
-              <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] text-emerald-300">
-                Free $0
-              </span>
-            </div>
+          <div className="border-b border-[var(--hairline)] px-5 py-3.5">
+            <p className="truncate text-sm font-medium text-[var(--ink)]">{user.workspaceName}</p>
+            <p className="mt-0.5 text-xs text-[var(--ink-faint)]">
+              {user.role} · Free plan
+            </p>
           </div>
 
           <nav className="flex flex-1 flex-col gap-1 p-3">
@@ -143,10 +121,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <Link
                   key={item.href}
                   href={item.href}
-                  className={`rounded-md px-3 py-2 text-xs font-medium transition-colors ${
+                  className={`rounded-md px-3 py-2 text-sm transition-colors ${
                     active
-                      ? "bg-sky-500/15 text-sky-200 ring-1 ring-sky-500/30"
-                      : "text-slate-400 hover:bg-slate-900 hover:text-slate-100"
+                      ? "bg-[var(--surface-raised)] font-medium text-[var(--ink)]"
+                      : "text-[var(--ink-muted)] hover:bg-[var(--surface)] hover:text-[var(--ink)]"
                   }`}
                 >
                   {item.label}
@@ -155,37 +133,38 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             })}
             <Link
               href="/docs"
-              className="mt-4 rounded-md px-3 py-2 text-xs text-slate-500 hover:bg-slate-900 hover:text-slate-300"
+              className="mt-4 rounded-md px-3 py-2 text-sm text-[var(--ink-faint)] hover:text-[var(--ink-muted)]"
             >
-              Documentation ↗
+              Documentation
             </Link>
           </nav>
 
-          <div className="border-t border-slate-800/80 p-3">
-            <p className="truncate px-2 text-[11px] text-slate-400">{user.email}</p>
+          <div className="border-t border-[var(--hairline)] p-4">
+            <p className="truncate text-xs text-[var(--ink-muted)]">{user.email}</p>
             <button
               type="button"
               onClick={() => void handleLogout()}
-              className="mt-2 w-full rounded-md border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-800 hover:text-white"
+              className="mt-2.5 w-full rounded-md border border-[var(--hairline-strong)] px-3 py-1.5 text-xs text-[var(--ink)] hover:bg-white/5"
             >
               Sign out
             </button>
           </div>
         </aside>
 
-        {/* Mobile nav bar */}
         <div className="flex min-w-0 flex-1 flex-col">
-          <div className="flex items-center justify-between border-b border-slate-800 bg-[#050914] px-4 py-2.5 md:hidden">
-            <Link href="/app" className="text-xs font-bold tracking-[0.16em] text-sky-400">
-              STRATAPULSE
+          <div className="flex items-center justify-between border-b border-[var(--hairline)] bg-[#090e15] px-4 py-2.5 md:hidden">
+            <Link href="/app" className="text-sm font-semibold text-[var(--ink)]">
+              StrataPulse
             </Link>
-            <div className="flex gap-2 text-[11px]">
+            <div className="flex gap-2 text-xs">
               {NAV_ITEMS.map((item) => (
                 <Link
                   key={item.href}
                   href={item.href}
                   className={`rounded px-2 py-1 ${
-                    pathname === item.href ? "bg-sky-500/20 text-sky-200" : "text-slate-400"
+                    pathname === item.href
+                      ? "bg-[var(--surface-raised)] text-[var(--ink)]"
+                      : "text-[var(--ink-muted)]"
                   }`}
                 >
                   {item.label.split(" ")[0]}

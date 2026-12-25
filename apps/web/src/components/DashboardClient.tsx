@@ -518,27 +518,17 @@ export function DashboardClient() {
       </div>
 
       {/* TOP BAR */}
-      <header className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/80 px-4 py-3">
+      <header className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--hairline)] bg-[var(--surface)] px-4 py-3">
         <div className="flex items-center gap-3">
-          <span className="text-sm font-bold tracking-[0.18em] text-sky-400">STRATAPULSE</span>
-          <span
-            className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase ${
-              streamStatus === "connected"
-                ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
-                : "border-amber-500/40 bg-amber-500/10 text-amber-300"
-            }`}
-          >
-            {streamStatus === "connected" ? "● SSE Connected" : "◌ Reconnecting"}
+          <span className="text-sm font-semibold text-[var(--ink)]">Console</span>
+          <span className="text-xs text-[var(--ink-muted)]">
+            {streamStatus === "connected" ? "Live stream connected" : "Reconnecting..."}
           </span>
           {user.isDemo ? (
-            <span className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10px] text-slate-400">
-              DEMO VIEWER
+            <span className="text-xs text-[var(--ink-faint)]">
+              · Demo workspace (synthetic traffic, real pipeline)
             </span>
-          ) : (
-            <span className="rounded border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 text-[10px] uppercase text-sky-300">
-              {user.role}
-            </span>
-          )}
+          ) : null}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -596,17 +586,17 @@ export function DashboardClient() {
           <button
             type="button"
             onClick={() => void triggerDemoFault()}
-            className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs font-medium text-amber-200 hover:bg-amber-500/20"
+            className="rounded-md border border-[rgba(212,155,66,0.45)] bg-[rgba(212,155,66,0.1)] px-3 py-1.5 text-xs font-medium text-[#edd09d] hover:bg-[rgba(212,155,66,0.18)]"
           >
-            Inject eu-central fault
+            Inject fault
           </button>
 
           <button
             type="button"
             onClick={() => setPipelineOpen(true)}
-            className="rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
+            className="rounded-md border border-[var(--hairline-strong)] bg-[var(--surface-raised)] px-3 py-1.5 text-xs font-medium text-[var(--ink)] hover:bg-white/5"
           >
-            {pipelineHealth?.status === "degraded" ? "▲ Pipeline Degraded" : "● Pipeline Health"}
+            {pipelineHealth?.status === "degraded" ? "Pipeline degraded" : "Pipeline health"}
           </button>
 
           <button

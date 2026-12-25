@@ -25,12 +25,12 @@ export default function LoginPage() {
       });
       if (!res.ok) {
         const body = (await res.json().catch(() => ({}))) as { message?: string };
-        setError(body.message ?? "Invalid email or password");
+        setError(body.message ?? "Email or password did not match an active account.");
         return;
       }
       router.push("/app");
     } catch {
-      setError("API unreachable — ensure `pnpm dev:api` is running.");
+      setError("Could not reach the API. Check your connection and try again.");
     } finally {
       setBusy(false);
     }
@@ -43,48 +43,33 @@ export default function LoginPage() {
       const res = await fetch("/api/auth/demo", { method: "POST", credentials: "include" });
       if (!res.ok) {
         const body = (await res.json().catch(() => ({}))) as { message?: string };
-        setError(body.message ?? `Demo Mode failed (HTTP ${res.status})`);
+        setError(body.message ?? `Could not start demo session (HTTP ${res.status}).`);
         return;
       }
       router.push("/app");
     } catch {
-      setError("API unreachable — ensure `pnpm dev:api` is running.");
+      setError("Could not reach the API. Check your connection and try again.");
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <div className="min-h-screen bg-[#050914] text-slate-100">
+    <div className="min-h-screen bg-[var(--paper)] text-[var(--ink)]">
       <SiteNav />
-      <main className="mx-auto flex max-w-md flex-col gap-6 px-6 py-16">
-        <div className="text-center">
-          <h1 className="text-2xl font-semibold text-white">Sign in to StrataPulse</h1>
-          <p className="mt-1.5 text-sm text-slate-400">
-            Access your workspace or explore the live demo instantly.
+      <main className="mx-auto flex max-w-md flex-col gap-6 px-6 py-20">
+        <div>
+          <h1 className="ts-title text-3xl text-[var(--ink)]">Sign in</h1>
+          <p className="mt-2 text-sm text-[var(--ink-muted)]">
+            Open your workspace or enter the read-only demo workspace.
           </p>
-        </div>
-
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => void enterDemo()}
-          className="w-full rounded-lg bg-sky-500 px-4 py-3 text-sm font-semibold text-slate-950 hover:bg-sky-400 disabled:opacity-50"
-        >
-          Try Live Demo (1-Click)
-        </button>
-
-        <div className="relative flex items-center">
-          <div className="flex-1 border-t border-slate-800" />
-          <span className="px-3 text-[11px] uppercase tracking-wider text-slate-500">or email</span>
-          <div className="flex-1 border-t border-slate-800" />
         </div>
 
         <form
           onSubmit={(e) => void handleLogin(e)}
-          className="flex flex-col gap-4 rounded-2xl border border-slate-800 bg-slate-950/70 p-6"
+          className="flex flex-col gap-4 rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-6"
         >
-          <label className="flex flex-col gap-1.5 text-xs text-slate-300">
+          <label className="flex flex-col gap-1.5 text-sm text-[var(--ink)]">
             Email
             <input
               type="email"
@@ -92,34 +77,38 @@ export default function LoginPage() {
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="you@company.com"
-              className="rounded-md border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white focus:border-sky-400 focus:outline-none"
+              className="rounded-md border border-[var(--hairline-strong)] bg-[#080d14] px-3 py-2 text-sm text-[var(--ink)] placeholder:text-[var(--ink-faint)] focus:border-[var(--accent)] focus:outline-none"
             />
           </label>
-          <label className="flex flex-col gap-1.5 text-xs text-slate-300">
+          <label className="flex flex-col gap-1.5 text-sm text-[var(--ink)]">
             Password
             <input
               type="password"
               required
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="••••••••"
-              className="rounded-md border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white focus:border-sky-400 focus:outline-none"
+              className="rounded-md border border-[var(--hairline-strong)] bg-[#080d14] px-3 py-2 text-sm text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
             />
           </label>
-          <button
-            type="submit"
-            disabled={busy}
-            className="rounded-md border border-slate-700 bg-slate-800 px-4 py-2.5 text-sm font-medium text-white hover:bg-slate-700 disabled:opacity-50"
-          >
-            Sign in
+          <button type="submit" disabled={busy} className="ts-button mt-1 w-full disabled:opacity-60">
+            {busy ? "Signing in..." : "Sign in"}
           </button>
-          {error ? <p className="text-xs text-rose-400">{error}</p> : null}
+          {error ? <p className="text-sm text-[#f0a5a5]">{error}</p> : null}
         </form>
 
-        <p className="text-center text-xs text-slate-400">
-          Don&apos;t have a workspace yet?{" "}
-          <Link href="/signup" className="font-medium text-sky-400 hover:underline">
-            Create one free
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void enterDemo()}
+          className="ts-button-secondary w-full disabled:opacity-60"
+        >
+          Open live demo
+        </button>
+
+        <p className="text-center text-sm text-[var(--ink-muted)]">
+          Need a workspace?{" "}
+          <Link href="/signup" className="text-[var(--accent-strong)] hover:underline">
+            Create workspace
           </Link>
         </p>
       </main>
