@@ -9,6 +9,7 @@ export async function grafanaPromQuery(env: WorkerEnv, query: string) {
   const base = env.GRAFANA_PROM_URL.replace(/\/+$/, "");
   const res = await fetch(`${base}/api/v1/query?query=${encodeURIComponent(query)}`, {
     headers: { Authorization: basicAuth(env.GRAFANA_PROM_USER, env.GRAFANA_PROM_TOKEN) },
+    signal: AbortSignal.timeout(5000),
   });
   if (!res.ok) throw new Error(`Grafana Prom query HTTP ${res.status}`);
   const json = (await res.json()) as {
@@ -29,6 +30,7 @@ export async function grafanaPromRangeQuery(
   const url = `${base}/api/v1/query_range?query=${encodeURIComponent(query)}&start=${startSec}&end=${endSec}&step=${stepSec}`;
   const res = await fetch(url, {
     headers: { Authorization: basicAuth(env.GRAFANA_PROM_USER, env.GRAFANA_PROM_TOKEN) },
+    signal: AbortSignal.timeout(5000),
   });
   if (!res.ok) throw new Error(`Grafana Prom range HTTP ${res.status}`);
   const json = (await res.json()) as {
@@ -49,6 +51,7 @@ export async function grafanaLokiQuery(
   const url = `${base}/loki/api/v1/query_range?query=${encodeURIComponent(logql)}&start=${startNs}&end=${endNs}&limit=${limit}&direction=BACKWARD`;
   const res = await fetch(url, {
     headers: { Authorization: basicAuth(env.GRAFANA_LOKI_USER, env.GRAFANA_LOKI_TOKEN) },
+    signal: AbortSignal.timeout(5000),
   });
   if (!res.ok) throw new Error(`Grafana Loki query HTTP ${res.status}`);
   const json = (await res.json()) as {
@@ -110,6 +113,7 @@ export async function grafanaLokiPush(
       Authorization: basicAuth(env.GRAFANA_LOKI_USER, env.GRAFANA_LOKI_TOKEN),
     },
     body: JSON.stringify({ streams }),
+    signal: AbortSignal.timeout(5000),
   });
   return res.ok;
 }
@@ -128,6 +132,7 @@ export async function grafanaOtlpPushMetrics(
       Authorization: `Basic ${env.GRAFANA_OTLP_AUTH}`,
     },
     body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(5000),
   });
   return res.ok;
 }
@@ -140,6 +145,7 @@ export async function grafanaCheckReachable(env: WorkerEnv): Promise<{
     grafanaPromQuery(env, "vector(1)").then(() => true).catch(() => false),
     fetch(`${env.GRAFANA_LOKI_URL.replace(/\/+$/, "")}/loki/api/v1/labels`, {
       headers: { Authorization: basicAuth(env.GRAFANA_LOKI_USER, env.GRAFANA_LOKI_TOKEN) },
+      signal: AbortSignal.timeout(3000),
     })
       .then((r) => r.ok)
       .catch(() => false),

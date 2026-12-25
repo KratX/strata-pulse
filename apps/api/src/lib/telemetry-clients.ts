@@ -88,9 +88,15 @@ export async function lokiRangeQuery(
         parsed = { msg: line };
       }
 
+      let nsBig: bigint;
+      try {
+        nsBig = BigInt(tsNs);
+      } catch {
+        continue;
+      }
       const rawTs = typeof parsed.ts === "string" ? parsed.ts : null;
       const isoTs =
-        rawTs ?? new Date(Number(BigInt(tsNs) / 1_000_000n)).toISOString();
+        rawTs ?? new Date(Number(nsBig / 1_000_000n)).toISOString();
 
       entries.push({
         event_id:
@@ -122,11 +128,12 @@ export async function lokiRangeQuery(
     }
   }
 
-  entries.sort((a, b) =>
-    direction === "BACKWARD"
-      ? BigInt(b.ts_ns) > BigInt(a.ts_ns) ? 1 : -1
-      : BigInt(a.ts_ns) > BigInt(b.ts_ns) ? 1 : -1
-  );
+  entries.sort((a, b) => {
+    const ta = BigInt(a.ts_ns);
+    const tb = BigInt(b.ts_ns);
+    if (ta === tb) return 0;
+    return direction === "BACKWARD" ? (tb > ta ? 1 : -1) : ta > tb ? 1 : -1;
+  });
   return entries.slice(0, limit);
 }
 

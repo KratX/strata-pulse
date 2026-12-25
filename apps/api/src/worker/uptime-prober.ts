@@ -33,6 +33,11 @@ export async function runRealProbeTick(): Promise<{ checked: number; failed: num
       .innerJoin(services, eq(probes.serviceId, services.id))
       .where(eq(probes.enabled, true));
 
+    const activeIds = new Set(rows.map((r) => r.probe.id));
+    for (const id of lastRunByProbeId.keys()) {
+      if (!activeIds.has(id)) lastRunByProbeId.delete(id);
+    }
+
     const nowMs = Date.now();
     const due = rows.filter((r) => {
       if (r.probe.endpoint.includes("://target-")) return false; // owned by local demo prober

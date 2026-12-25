@@ -119,16 +119,16 @@ function slugify(name: string): string {
 
 function isOriginAllowed(origin: string | undefined, webOrigin: string): boolean {
   if (!origin) return true;
-  if (origin === webOrigin) return true;
   try {
     const a = new URL(origin);
     const b = new URL(webOrigin);
+    if (a.origin === b.origin) return true;
     const localPair =
       (a.hostname === "localhost" && b.hostname === "127.0.0.1") ||
       (a.hostname === "127.0.0.1" && b.hostname === "localhost");
     return localPair && a.port === b.port && a.protocol === b.protocol;
   } catch {
-    return false;
+    return origin === webOrigin;
   }
 }
 
@@ -705,6 +705,8 @@ app.get("/api/metrics/latency", async (c) => {
       prev = Math.max(prev, cum);
       return { label: b < 1 ? `${Math.round(b * 1000)}ms` : `${b}s`, le: key, count: delta };
     });
+    const inf = cumByLe.get("+Inf") ?? prev;
+    histogram.push({ label: ">5s", le: "+Inf", count: Math.max(0, Math.round(inf - prev)) });
     return c.json({
       status: p50.length === 0 ? "no_data" : "ok",
       range,
@@ -761,10 +763,12 @@ app.get("/api/logs", async (c) => {
   const limit = Number.isFinite(rawLimit) ? Math.min(500, Math.max(1, Math.floor(rawLimit))) : 100;
   const endNs = (BigInt(Math.floor(toMs)) * 1_000_000n).toString();
   const startNs = (BigInt(Math.floor(fromMs)) * 1_000_000n).toString();
+  const rawService = c.req.query("service");
+  const service = rawService && SERVICE_SLUG_RE.test(rawService) ? rawService : undefined;
   const logql = logqlForTenant({
     workspaceSlug: sess.user.workspaceSlug,
     environment: EnvironmentSchema.catch("prod").parse(c.req.query("env")),
-    service: c.req.query("service") || undefined,
+    service,
     region: RegionSchema.optional().catch(undefined).parse(c.req.query("region")),
     severity: SeveritySchema.optional().catch(undefined).parse(c.req.query("severity")),
     search: c.req.query("q") || undefined,

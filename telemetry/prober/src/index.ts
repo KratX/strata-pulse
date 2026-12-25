@@ -54,10 +54,18 @@ const server = http.createServer((req, res) => {
 
   if (req.method === "POST" && url.pathname === "/control/fault") {
     let raw = "";
+    let tooLarge = false;
     req.on("data", (chunk) => {
       raw += chunk;
+      if (raw.length > 16_384) {
+        tooLarge = true;
+        res.writeHead(413, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "payload_too_large" }));
+        req.destroy();
+      }
     });
     req.on("end", () => {
+      if (tooLarge) return;
       try {
         const body = JSON.parse(raw) as {
           region: Region;
@@ -75,7 +83,8 @@ const server = http.createServer((req, res) => {
           res.end(JSON.stringify({ ok: true, faults: listActiveFaults() }));
           return;
         }
-        const durSec = Math.min(90, Math.max(15, Number(body.durationSeconds ?? 60)));
+        const parsedDur = Number(body.durationSeconds ?? 60);
+        const durSec = Number.isFinite(parsedDur) ? Math.min(90, Math.max(15, parsedDur)) : 60;
         const profile: FaultProfile = {
           region: body.region,
           mode: body.mode,
@@ -96,6 +105,11 @@ const server = http.createServer((req, res) => {
   const healthMatch = url.pathname.match(/^\/regions\/([^/]+)\/health$/);
   if (req.method === "GET" && healthMatch) {
     const region = healthMatch[1] as Region;
+    if (!REGIONS.includes(region)) {
+      res.writeHead(404, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "unknown_region" }));
+      return;
+    }
     const fault = getActiveFault(region);
     if (fault?.mode === "timeout") {
       // Intentionally exceed client timeout to exercise real TCP abort

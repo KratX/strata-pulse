@@ -10,19 +10,20 @@ export function hashPassword(password: string): string {
 
 export function verifyPassword(password: string, storedHash: string): boolean {
   const parts = storedHash.split(":");
-  if (parts.length !== 3 || parts[0] !== "scrypt") {
-    return false;
-  }
-  const salt = parts[1];
-  const expectedHex = parts[2];
-  if (!salt || !expectedHex) {
-    return false;
-  }
-  const derived = crypto.scryptSync(password, salt, SCRYPT_KEYLEN);
+  if (parts.length !== 3) return false;
+  const [scheme, salt, expectedHex] = parts;
+  if (!salt || !expectedHex) return false;
   const expected = Buffer.from(expectedHex, "hex");
-  if (derived.length !== expected.length) {
+  let derived: Buffer;
+  if (scheme === "scrypt") {
+    derived = crypto.scryptSync(password, salt, SCRYPT_KEYLEN);
+  } else if (scheme === "pbkdf2") {
+    // Interop with passwords hashed by apps/worker (Web Crypto PBKDF2-SHA256, 100k rounds, hex salt).
+    derived = crypto.pbkdf2Sync(password, Buffer.from(salt, "hex"), 100_000, 32, "sha256");
+  } else {
     return false;
   }
+  if (derived.length !== expected.length) return false;
   return crypto.timingSafeEqual(derived, expected);
 }
 
