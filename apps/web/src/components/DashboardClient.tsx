@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type uPlot from "uplot";
 import {
@@ -61,6 +62,8 @@ export function DashboardClient() {
 
   // Live telemetry state (hydrated from workspaceCache so tab switches never flash empty)
   const [services, setServices] = useState<ServiceSummary[]>(cached?.services ?? []);
+  const [servicesLoaded, setServicesLoaded] = useState<boolean>(cached?.servicesLoaded ?? false);
+  const [servicesError, setServicesError] = useState<string | null>(null);
   const [incidents, setIncidents] = useState<Incident[]>(cached?.incidents ?? []);
   const [p50, setP50] = useState<Point[]>(cached?.p50 ?? []);
   const [p95, setP95] = useState<Point[]>(cached?.p95 ?? []);
@@ -72,9 +75,10 @@ export function DashboardClient() {
   const [metricsUnavailable, setMetricsUnavailable] = useState(false);
   const [lokiUnavailable, setLokiUnavailable] = useState(false);
   const [lastMetricTs, setLastMetricTs] = useState<string | null>(cached?.lastMetricTs ?? null);
-  const [streamStatus, setStreamStatus] = useState<"connected" | "reconnecting" | "disconnected">(
-    "disconnected"
+  const [streamStatus, setStreamStatus] = useState<"connecting" | "connected" | "reconnecting">(
+    "connecting"
   );
+  const [pollMode, setPollMode] = useState(false);
 
   // Pause & drill-down state (Incident Strip stays live even while log tail is paused!)
   const [paused, setPaused] = useState(false);
@@ -140,6 +144,7 @@ export function DashboardClient() {
   useEffect(() => {
     workspaceCache.console = {
       services,
+      servicesLoaded,
       incidents,
       p50,
       p95,
@@ -151,7 +156,7 @@ export function DashboardClient() {
       pipelineHealth,
       lastMetricTs,
     };
-  }, [services, incidents, p50, p95, p99, rps, errRate, buckets, logs, pipelineHealth, lastMetricTs]);
+  }, [services, servicesLoaded, incidents, p50, p95, p99, rps, errRate, buckets, logs, pipelineHealth, lastMetricTs]);
 
   const fetchSnapshots = useCallback(async () => {
     if (!user) return;
@@ -159,56 +164,65 @@ export function DashboardClient() {
     if (region) qs.set("region", region);
     if (serviceSlug) qs.set("service", serviceSlug);
 
-    const [svcRes, incRes, latRes, thrRes, logRes] = await Promise.all([
-      fetch("/api/services", { credentials: "include" }),
-      fetch("/api/incidents?limit=25", { credentials: "include" }),
-      fetch(`/api/metrics/latency?${qs.toString()}`, { credentials: "include" }),
-      fetch(`/api/metrics/throughput?${qs.toString()}`, { credentials: "include" }),
-      pausedRef.current
-        ? Promise.resolve(null)
-        : fetch(`/api/logs?${qs.toString()}&limit=100`, { credentials: "include" }),
-    ]);
+    try {
+      const [svcRes, incRes, latRes, thrRes, logRes] = await Promise.all([
+        fetch("/api/services", { credentials: "include" }),
+        fetch("/api/incidents?limit=25", { credentials: "include" }),
+        fetch(`/api/metrics/latency?${qs.toString()}`, { credentials: "include" }),
+        fetch(`/api/metrics/throughput?${qs.toString()}`, { credentials: "include" }),
+        pausedRef.current
+          ? Promise.resolve(null)
+          : fetch(`/api/logs?${qs.toString()}&limit=100`, { credentials: "include" }),
+      ]);
 
-    if (svcRes.ok) {
-      const d = (await svcRes.json()) as { services: ServiceSummary[] };
-      setServices(d.services);
-    }
-    if (incRes.ok) {
-      const d = (await incRes.json()) as { incidents: Incident[] };
-      setIncidents(d.incidents);
-    }
-    if (latRes.ok) {
-      setMetricsUnavailable(false);
-      const d = (await latRes.json()) as {
-        series: { p50: Point[]; p95: Point[]; p99: Point[] };
-        histogram: HistogramBucket[];
-        fetchedAt: string;
-      };
-      setP50(d.series.p50);
-      setP95(d.series.p95);
-      setP99(d.series.p99);
-      setBuckets(d.histogram);
-      setLastMetricTs(d.fetchedAt);
-    } else if (latRes.status === 503) {
-      setMetricsUnavailable(true);
-    }
-    if (thrRes.ok) {
-      const d = (await thrRes.json()) as {
-        series: { rps: Point[]; errorRate: Point[] };
-      };
-      setRps(d.series.rps);
-      setErrRate(d.series.errorRate.map((p) => ({ t: p.t, v: p.v !== null ? p.v * 100 : null })));
-    }
-    if (logRes) {
-      if (logRes.ok) {
-        setLokiUnavailable(false);
-        const d = (await logRes.json()) as { logs: LogEntry[] };
-        setLogs(d.logs);
-        for (const l of d.logs) seenEventIdsRef.current.add(l.event_id);
-        if (d.logs[0]) lastCursorNsRef.current = d.logs[0].ts_ns;
-      } else if (logRes.status === 503) {
-        setLokiUnavailable(true);
+      if (svcRes.ok) {
+        const d = (await svcRes.json()) as { services: ServiceSummary[] };
+        setServices(d.services);
+        setServicesError(null);
+      } else {
+        setServicesError("Could not load services.");
       }
+      setServicesLoaded(true);
+      if (incRes.ok) {
+        const d = (await incRes.json()) as { incidents: Incident[] };
+        setIncidents(d.incidents);
+      }
+      if (latRes.ok) {
+        setMetricsUnavailable(false);
+        const d = (await latRes.json()) as {
+          series: { p50: Point[]; p95: Point[]; p99: Point[] };
+          histogram: HistogramBucket[];
+          fetchedAt: string;
+        };
+        setP50(d.series.p50);
+        setP95(d.series.p95);
+        setP99(d.series.p99);
+        setBuckets(d.histogram);
+        setLastMetricTs(d.fetchedAt);
+      } else if (latRes.status === 503) {
+        setMetricsUnavailable(true);
+      }
+      if (thrRes.ok) {
+        const d = (await thrRes.json()) as {
+          series: { rps: Point[]; errorRate: Point[] };
+        };
+        setRps(d.series.rps);
+        setErrRate(d.series.errorRate.map((p) => ({ t: p.t, v: p.v !== null ? p.v * 100 : null })));
+      }
+      if (logRes) {
+        if (logRes.ok) {
+          setLokiUnavailable(false);
+          const d = (await logRes.json()) as { logs: LogEntry[] };
+          setLogs(d.logs);
+          for (const l of d.logs) seenEventIdsRef.current.add(l.event_id);
+          if (d.logs[0]) lastCursorNsRef.current = d.logs[0].ts_ns;
+        } else if (logRes.status === 503) {
+          setLokiUnavailable(true);
+        }
+      }
+    } catch {
+      setServicesError("Could not reach the API.");
+      setServicesLoaded(true);
     }
   }, [user, environment, range, region, serviceSlug]);
 
@@ -226,6 +240,7 @@ export function DashboardClient() {
 
     const connect = () => {
       if (cancelled) return;
+      let receivedEventThisAttempt = false;
       const qs = new URLSearchParams({ env: environment, range });
       if (region) qs.set("region", region);
       if (serviceSlug) qs.set("service", serviceSlug);
@@ -238,7 +253,14 @@ export function DashboardClient() {
         setStreamStatus("connected");
       };
 
+      es.addEventListener("heartbeat", () => {
+        receivedEventThisAttempt = true;
+        attempt = 0;
+        setStreamStatus("connected");
+      });
+
       es.addEventListener("metrics", (evt) => {
+        receivedEventThisAttempt = true;
         const payload = JSON.parse((evt as MessageEvent<string>).data) as {
           ts: string;
           points: Array<{ metric: string; timestamp: number; value: number | null }>;
@@ -318,6 +340,16 @@ export function DashboardClient() {
       es.onerror = () => {
         es?.close();
         if (cancelled) return;
+        // Edge snapshot-poll endpoints (e.g. Cloudflare Workers) intentionally close
+        // after delivering valid SSE frames. Treat that as a healthy 5s refresh cycle
+        // instead of flashing "Reconnecting..." with exponential backoff.
+        if (receivedEventThisAttempt) {
+          attempt = 0;
+          setPollMode(true);
+          setStreamStatus("connected");
+          retryTimer = window.setTimeout(connect, 5_000);
+          return;
+        }
         setStreamStatus("reconnecting");
         const delayMs = Math.min(15_000, 1000 * Math.pow(2, attempt));
         attempt += 1;
@@ -413,7 +445,13 @@ export function DashboardClient() {
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
           <span className="text-sm font-semibold text-[var(--ink)]">Console</span>
           <span className="text-xs text-[var(--ink-muted)]">
-            {streamStatus === "connected" ? "Live stream connected" : "Reconnecting..."}
+            {streamStatus === "connected"
+              ? pollMode
+                ? "Live · refreshing every 5s"
+                : "Live stream connected"
+              : streamStatus === "connecting"
+                ? "Connecting..."
+                : "Reconnecting..."}
           </span>
           {user.isDemo ? (
             <span className="text-xs text-[var(--ink-faint)]">
@@ -500,9 +538,30 @@ export function DashboardClient() {
 
       {/* SERVICE HEALTH & ALWAYS-LIVE INCIDENT STRIP */}
       <section className="grid min-w-0 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        {services.length === 0 ? (
+        {!servicesLoaded && services.length === 0 ? (
           <div className="sm:col-span-2 xl:col-span-4 rounded-xl border border-slate-800 bg-slate-950/60 px-4 py-3 text-xs text-slate-500">
             Loading monitored services...
+          </div>
+        ) : servicesError && services.length === 0 ? (
+          <div className="sm:col-span-2 xl:col-span-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
+            <span>{servicesError}</span>
+            <button
+              type="button"
+              onClick={() => void fetchSnapshots()}
+              className="rounded border border-rose-400/50 px-2.5 py-1 text-xs hover:bg-rose-500/20"
+            >
+              Retry
+            </button>
+          </div>
+        ) : services.length === 0 ? (
+          <div className="sm:col-span-2 xl:col-span-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/60 px-4 py-3.5 text-xs text-slate-400">
+            <span>No monitored services yet. Add a service and HTTP probe to start tracking.</span>
+            <Link
+              href="/app/services"
+              className="rounded-md border border-[var(--hairline-strong)] bg-[var(--surface-raised)] px-3 py-1.5 text-xs font-medium text-[var(--ink)] hover:bg-white/5"
+            >
+              Add service &amp; probe
+            </Link>
           </div>
         ) : (
           services.map((svc) => {

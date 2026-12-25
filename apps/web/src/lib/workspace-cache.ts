@@ -13,6 +13,7 @@ export interface CachedPoint {
 
 export interface ConsoleCacheSnapshot {
   services: ServiceSummary[];
+  servicesLoaded: boolean;
   incidents: Incident[];
   p50: CachedPoint[];
   p95: CachedPoint[];
