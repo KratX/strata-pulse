@@ -10,9 +10,9 @@ interface PipelineDrawerProps {
 
 function MetricRow({ label, value, warn }: { label: string; value: string; warn?: boolean }) {
   return (
-    <div className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-900/70 px-3.5 py-2.5">
-      <span className="text-xs text-slate-400">{label}</span>
-      <span className={`font-mono text-xs font-semibold ${warn ? "text-amber-300" : "text-slate-100"}`}>
+    <div className="flex items-center justify-between rounded-lg border border-[var(--hairline)] bg-[var(--surface)] px-3.5 py-2.5">
+      <span className="text-xs text-[var(--ink-muted)]">{label}</span>
+      <span className={`font-mono text-xs font-medium ${warn ? "text-[#edd09d]" : "text-[var(--ink)]"}`}>
         {value}
       </span>
     </div>

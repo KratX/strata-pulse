@@ -270,6 +270,93 @@ tr {
   }
 }
 
+/* Shared SaaS console surface & control primitives */
+.sp-card {
+  border-radius: 0.75rem;
+  border: 1px solid var(--hairline);
+  background-color: var(--surface);
+}
+.sp-input {
+  border-radius: 0.5rem;
+  border: 1px solid var(--hairline-strong);
+  background-color: #080d14;
+  color: var(--ink);
+  font-size: 0.75rem;
+  padding: 0.425rem 0.7rem;
+}
+.sp-input::placeholder {
+  color: var(--ink-faint);
+}
+.sp-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.sp-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0.5rem;
+  background-color: var(--ink);
+  color: var(--paper);
+  font-size: 0.75rem;
+  font-weight: 560;
+  padding: 0.45rem 0.9rem;
+  cursor: pointer;
+}
+.sp-btn-primary:hover {
+  background-color: #ffffff;
+}
+.sp-btn-primary:active {
+  transform: scale(0.98);
+}
+.sp-btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0.5rem;
+  border: 1px solid var(--hairline-strong);
+  background-color: var(--surface-raised);
+  color: var(--ink);
+  font-size: 0.75rem;
+  font-weight: 500;
+  padding: 0.425rem 0.8rem;
+  cursor: pointer;
+}
+.sp-btn-secondary:hover {
+  background-color: rgba(237, 241, 245, 0.08);
+}
+.sp-btn-danger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0.375rem;
+  border: 1px solid rgba(216, 101, 101, 0.42);
+  background-color: rgba(216, 101, 101, 0.08);
+  color: #f0a5a5;
+  font-size: 0.6875rem;
+  font-weight: 500;
+  padding: 0.2rem 0.55rem;
+  cursor: pointer;
+}
+.sp-btn-danger:hover {
+  background-color: rgba(216, 101, 101, 0.16);
+}
+
+@keyframes sp-live-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.9);
+  }
+}
+.sp-live-dot {
+  animation: sp-live-pulse 2.2s ease-in-out infinite;
+}
+
 /* Calm uPlot styling matching instrument palette & preventing horizontal overflow */
 .uplot {
   font-family: "Instrument Sans", system-ui, sans-serif;

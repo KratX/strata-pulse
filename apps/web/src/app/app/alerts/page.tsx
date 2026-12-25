@@ -172,14 +172,21 @@ export default function AlertsPage() {
       </div>
 
       {notice ? (
-        <div className="sp-fade-up rounded-lg border border-sky-500/40 bg-sky-500/10 px-4 py-2 text-xs text-sky-200">
-          {notice}
+        <div className="sp-fade-up flex items-center justify-between gap-2 rounded-lg border border-[var(--hairline-strong)] bg-[var(--surface-raised)] px-4 py-2.5 text-xs text-[var(--ink)]">
+          <span>{notice}</span>
+          <button
+            type="button"
+            onClick={() => setNotice(null)}
+            className="shrink-0 text-[var(--ink-faint)] hover:text-[var(--ink)]"
+          >
+            Dismiss
+          </button>
         </div>
       ) : null}
 
       {/* ALERT RULES */}
-      <section className="rounded-xl border border-slate-800 bg-slate-950/70 p-5">
-        <h2 className="text-base font-semibold text-white">Alert Rules ({rules.length})</h2>
+      <section className="sp-card p-5">
+        <h2 className="text-base font-medium text-[var(--ink)]">Alert rules ({rules.length})</h2>
         {isAdmin && services.length > 0 ? (
           <form onSubmit={(e) => void createRule(e)} className="mt-4 flex flex-wrap gap-2">
             <input
@@ -187,12 +194,12 @@ export default function AlertsPage() {
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="Rule name"
-              className="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white sm:w-56"
+              className="sp-input w-full sm:w-56"
             />
             <select
               value={serviceId}
               onChange={(e) => setServiceId(e.target.value)}
-              className="max-w-xs truncate rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-white"
+              className="sp-input max-w-xs truncate"
             >
               {services.map((s) => (
                 <option key={s.id} value={s.id}>
@@ -203,7 +210,7 @@ export default function AlertsPage() {
             <select
               value={metric}
               onChange={(e) => setMetric(e.target.value)}
-              className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-white"
+              className="sp-input"
             >
               <option value="probe_availability">probe_availability</option>
               <option value="error_rate">error_rate</option>
@@ -214,7 +221,7 @@ export default function AlertsPage() {
             <select
               value={operator}
               onChange={(e) => setOperator(e.target.value)}
-              className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-white"
+              className="sp-input"
             >
               <option value="lt">&lt;</option>
               <option value="gt">&gt;</option>
@@ -227,21 +234,18 @@ export default function AlertsPage() {
               required
               value={threshold}
               onChange={(e) => setThreshold(Number(e.target.value))}
-              className="w-20 rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 font-mono text-xs text-white"
+              className="sp-input w-20 font-mono"
             />
             <select
               value={severity}
               onChange={(e) => setSeverity(e.target.value as "warning" | "critical")}
-              className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-white"
+              className="sp-input"
             >
               <option value="critical">critical</option>
               <option value="warning">warning</option>
             </select>
-            <button
-              type="submit"
-              className="rounded-md bg-sky-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-sky-400"
-            >
-              Create Rule
+            <button type="submit" className="sp-btn-primary">
+              Create rule
             </button>
           </form>
         ) : null}
@@ -305,15 +309,15 @@ export default function AlertsPage() {
       </section>
 
       {/* INCIDENTS */}
-      <section className="rounded-xl border border-slate-800 bg-slate-950/70 p-5">
+      <section className="sp-card p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-base font-semibold text-white">
-            Incident History ({incidents.length})
+          <h2 className="text-base font-medium text-[var(--ink)]">
+            Incident history ({incidents.length})
           </h2>
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value as "" | "open" | "acknowledged" | "resolved")}
-            className="rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs text-white"
+            className="sp-input"
           >
             <option value="">All statuses</option>
             <option value="open">Open</option>

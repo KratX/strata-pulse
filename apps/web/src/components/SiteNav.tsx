@@ -1,9 +1,12 @@
 "use client";
 
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { useState } from "react";
+import { BrandMark } from "./BrandMark";
 
 export function SiteNav({ overlay = false }: { overlay?: boolean }) {
+  const pathname = usePathname();
   const [open, setOpen] = useState(false);
 
   return (
@@ -18,9 +21,10 @@ export function SiteNav({ overlay = false }: { overlay?: boolean }) {
         <Link
           href="/"
           rel="home"
-          className="text-[17px] font-semibold tracking-[-0.01em] text-[var(--ink)]"
+          className="flex items-center gap-2.5 text-[17px] font-semibold tracking-[-0.01em] text-[var(--ink)]"
         >
-          StrataPulse
+          <BrandMark className="h-6 w-6 text-[var(--ink)]" />
+          <span>StrataPulse</span>
         </Link>
 
         <nav className="hidden items-center gap-7 text-[15px] font-[470] text-[var(--ink-muted)] md:flex">
@@ -30,7 +34,11 @@ export function SiteNav({ overlay = false }: { overlay?: boolean }) {
           <Link href="/#timeline" className="hover:text-[var(--ink)]">
             Incidents
           </Link>
-          <Link href="/docs" className="hover:text-[var(--ink)]">
+          <Link
+            href="/docs"
+            aria-current={pathname === "/docs" ? "page" : undefined}
+            className={pathname === "/docs" ? "text-[var(--ink)]" : "hover:text-[var(--ink)]"}
+          >
             Docs
           </Link>
         </nav>

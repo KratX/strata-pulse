@@ -259,34 +259,38 @@ export default function SettingsPage() {
           <button
             type="button"
             onClick={() => void sendSampleEvent()}
-            className="rounded-md bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400"
+            className="sp-btn-primary"
           >
-            Send Sample OTLP Event
+            Send sample event
           </button>
         ) : null}
       </div>
 
       {notice ? (
-        <div className="sp-fade-up rounded-lg border border-sky-500/40 bg-sky-500/10 px-4 py-2 text-xs text-sky-200">
-          {notice}
+        <div className="sp-fade-up flex items-center justify-between gap-2 rounded-lg border border-[var(--hairline-strong)] bg-[var(--surface-raised)] px-4 py-2.5 text-xs text-[var(--ink)]">
+          <span>{notice}</span>
+          <button
+            type="button"
+            onClick={() => setNotice(null)}
+            className="shrink-0 text-[var(--ink-faint)] hover:text-[var(--ink)]"
+          >
+            Dismiss
+          </button>
         </div>
       ) : null}
 
       {/* PLAN QUOTAS */}
-      <section className="rounded-xl border border-slate-800 bg-slate-950/70 p-5">
+      <section className="sp-card p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-base font-semibold text-white">Workspace Usage</h2>
+          <h2 className="text-base font-medium text-[var(--ink)]">Workspace Usage</h2>
           {isAdmin ? (
             <form onSubmit={(e) => void renameWorkspace(e)} className="flex flex-wrap gap-2">
               <input
                 value={wsName}
                 onChange={(e) => setWsName(e.target.value)}
-                className="rounded-md border border-slate-700 bg-slate-900 px-3 py-1 text-xs text-white"
+                className="sp-input"
               />
-              <button
-                type="submit"
-                className="rounded-md border border-slate-700 bg-slate-800 px-3 py-1 text-xs text-white hover:bg-slate-700"
-              >
+              <button type="submit" className="sp-btn-secondary">
                 Rename
               </button>
             </form>
@@ -323,13 +327,13 @@ export default function SettingsPage() {
 
       {/* API KEYS */}
       {canSendSample ? (
-        <section className="rounded-xl border border-slate-800 bg-slate-950/70 p-5">
-          <h2 className="text-base font-semibold text-white">OTLP Ingest API Keys</h2>
-          <p className="mt-1 text-xs text-slate-400">
+        <section className="sp-card p-5">
+          <h2 className="text-base font-medium text-[var(--ink)]">OTLP ingest API keys</h2>
+          <p className="mt-1 text-xs text-[var(--ink-muted)]">
             Keys are stored as SHA-256 hashes. Pass via{" "}
-            <code className="text-slate-200">Authorization: Bearer sp_live_...</code> to{" "}
-            <code className="text-slate-200">POST /api/ingest/metrics</code> or{" "}
-            <code className="text-slate-200">POST /api/ingest/logs</code>.
+            <code className="text-[var(--ink)]">Authorization: Bearer sp_live_...</code> to{" "}
+            <code className="text-[var(--ink)]">POST /api/ingest/metrics</code> or{" "}
+            <code className="text-[var(--ink)]">POST /api/ingest/logs</code>.
           </p>
 
           {isAdmin ? (
@@ -339,13 +343,10 @@ export default function SettingsPage() {
                 value={newKeyName}
                 onChange={(e) => setNewKeyName(e.target.value)}
                 placeholder="Key name (e.g. Production API)"
-                className="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white sm:w-64"
+                className="sp-input w-full sm:w-64"
               />
-              <button
-                type="submit"
-                className="rounded-md bg-sky-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-sky-400"
-              >
-                Generate Key
+              <button type="submit" className="sp-btn-primary">
+                Generate key
               </button>
             </form>
           ) : null}
@@ -411,8 +412,8 @@ export default function SettingsPage() {
       ) : null}
 
       {/* TEAM MEMBERS */}
-      <section className="rounded-xl border border-slate-800 bg-slate-950/70 p-5">
-        <h2 className="text-base font-semibold text-white">Team Members ({members.length})</h2>
+      <section className="sp-card p-5">
+        <h2 className="text-base font-medium text-[var(--ink)]">Team members ({members.length})</h2>
         {isAdmin ? (
           <form onSubmit={(e) => void addMember(e)} className="mt-4 flex flex-wrap gap-2">
             <input
@@ -421,29 +422,26 @@ export default function SettingsPage() {
               value={memberEmail}
               onChange={(e) => setMemberEmail(e.target.value)}
               placeholder="teammate@company.com"
-              className="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white sm:w-56"
+              className="sp-input w-full sm:w-56"
             />
             <input
               type="password"
               value={memberPass}
               onChange={(e) => setMemberPass(e.target.value)}
               placeholder="Temp password (new users)"
-              className="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white sm:w-48"
+              className="sp-input w-full sm:w-48"
             />
             <select
               value={memberRole}
               onChange={(e) => setMemberRole(e.target.value as WorkspaceRole)}
-              className="rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+              className="sp-input"
             >
               <option value="viewer">viewer</option>
               <option value="operator">operator</option>
               <option value="admin">admin</option>
             </select>
-            <button
-              type="submit"
-              className="rounded-md bg-sky-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-sky-400"
-            >
-              Add Member
+            <button type="submit" className="sp-btn-primary">
+              Add member
             </button>
           </form>
         ) : null}
@@ -490,8 +488,8 @@ export default function SettingsPage() {
 
       {/* AUDIT LOG */}
       {isAdmin ? (
-        <section className="rounded-xl border border-slate-800 bg-slate-950/70 p-5">
-          <h2 className="text-base font-semibold text-white">Immutable Audit Log</h2>
+        <section className="sp-card p-5">
+          <h2 className="text-base font-medium text-[var(--ink)]">Immutable audit log</h2>
           <div className="mt-4 max-h-64 overflow-auto">
             <table className="w-full text-left font-mono text-xs">
               <thead className="sticky top-0 bg-slate-950 text-[10px] uppercase tracking-wider text-slate-500">

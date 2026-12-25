@@ -95,8 +95,8 @@ export function LogExplorer({
   }, [logs, search, severityFilter]);
 
   return (
-    <section className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-slate-800/90 bg-slate-950/70">
-      <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 border-b border-slate-800 px-4 py-3">
+    <section className="sp-card flex min-w-0 flex-col overflow-hidden">
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--hairline)] px-4 py-3">
         <div className="flex items-center gap-2.5">
           <h2 className="text-sm font-medium text-[var(--ink)]">Structured logs</h2>
           <span className="font-mono text-xs text-[var(--ink-faint)]">
@@ -119,13 +119,13 @@ export function LogExplorer({
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder="Filter logs (press /)..."
             aria-label="Filter logs"
-            className="w-full rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400 focus:outline-none sm:w-52"
+            className="sp-input w-full sm:w-52"
           />
           <select
             value={severityFilter}
             onChange={(e) => onSeverityChange(e.target.value as Severity | "")}
             aria-label="Severity filter"
-            className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-slate-100 focus:border-sky-400 focus:outline-none"
+            className="sp-input"
           >
             <option value="">All severities</option>
             <option value="error">ERROR</option>
@@ -136,7 +136,7 @@ export function LogExplorer({
           <button
             type="button"
             onClick={paused ? onResumeLive : onTogglePause}
-            className="rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
+            className="sp-btn-secondary"
           >
             {paused ? "Resume live" : "Pause tail"}
           </button>

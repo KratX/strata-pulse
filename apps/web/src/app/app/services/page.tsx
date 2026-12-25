@@ -170,21 +170,28 @@ export default function ServicesPage() {
       </div>
 
       {notice ? (
-        <div className="sp-fade-up rounded-lg border border-sky-500/40 bg-sky-500/10 px-4 py-2 text-xs text-sky-200">
-          {notice}
+        <div className="sp-fade-up flex items-center justify-between gap-2 rounded-lg border border-[var(--hairline-strong)] bg-[var(--surface-raised)] px-4 py-2.5 text-xs text-[var(--ink)]">
+          <span>{notice}</span>
+          <button
+            type="button"
+            onClick={() => setNotice(null)}
+            className="shrink-0 text-[var(--ink-faint)] hover:text-[var(--ink)]"
+          >
+            Dismiss
+          </button>
         </div>
       ) : null}
 
       {!isAdmin ? (
-        <div className="rounded-lg border border-slate-800 bg-slate-950/60 px-4 py-3 text-xs text-slate-400">
-          You have <strong className="uppercase text-slate-200">{user.role}</strong> access
-          (read-only). Create a free workspace via Sign up to manage your own services &amp; probes.
+        <div className="sp-card px-4 py-3 text-xs text-[var(--ink-muted)]">
+          You have <strong className="uppercase text-[var(--ink)]">{user.role}</strong> access
+          (read-only). Create a workspace via Sign up to manage your own services &amp; probes.
         </div>
       ) : null}
 
       {/* SERVICES */}
-      <section className="rounded-xl border border-slate-800 bg-slate-950/70 p-5">
-        <h2 className="text-base font-semibold text-white">Monitored Services ({services.length})</h2>
+      <section className="sp-card p-5">
+        <h2 className="text-base font-medium text-[var(--ink)]">Monitored services ({services.length})</h2>
         {isAdmin ? (
           <form onSubmit={(e) => void createService(e)} className="mt-4 flex flex-wrap gap-2">
             <input
@@ -192,28 +199,25 @@ export default function ServicesPage() {
               value={svcName}
               onChange={(e) => setSvcName(e.target.value)}
               placeholder="Service name (e.g. Checkout API)"
-              className="rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white"
+              className="sp-input"
             />
             <input
               required
               value={svcSlug}
               onChange={(e) => setSvcSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, "-"))}
               placeholder="slug (e.g. checkout-api)"
-              className="rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5 font-mono text-xs text-white"
+              className="sp-input font-mono"
             />
             <select
               value={svcEnv}
               onChange={(e) => setSvcEnv(e.target.value as "prod" | "staging")}
-              className="rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+              className="sp-input"
             >
               <option value="prod">prod</option>
               <option value="staging">staging</option>
             </select>
-            <button
-              type="submit"
-              className="rounded-md bg-sky-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-sky-400"
-            >
-              Add Service
+            <button type="submit" className="sp-btn-primary">
+              Add service
             </button>
           </form>
         ) : null}
@@ -267,14 +271,14 @@ export default function ServicesPage() {
       </section>
 
       {/* PROBES */}
-      <section className="rounded-xl border border-slate-800 bg-slate-950/70 p-5">
-        <h2 className="text-base font-semibold text-white">Regional HTTP Probes ({probes.length})</h2>
+      <section className="sp-card p-5">
+        <h2 className="text-base font-medium text-[var(--ink)]">Regional HTTP probes ({probes.length})</h2>
         {isAdmin && services.length > 0 ? (
           <form onSubmit={(e) => void createProbe(e)} className="mt-4 flex flex-wrap items-end gap-2">
             <select
               value={probeServiceId}
               onChange={(e) => setProbeServiceId(e.target.value)}
-              className="max-w-xs truncate rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+              className="sp-input max-w-xs truncate"
             >
               {services.map((s) => (
                 <option key={s.id} value={s.id}>
@@ -285,7 +289,7 @@ export default function ServicesPage() {
             <select
               value={probeRegion}
               onChange={(e) => setProbeRegion(e.target.value as Region)}
-              className="rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+              className="sp-input"
             >
               {REGIONS.map((r) => (
                 <option key={r} value={r}>
@@ -293,7 +297,7 @@ export default function ServicesPage() {
                 </option>
               ))}
             </select>
-            <label className="flex flex-col gap-1 text-[10px] uppercase tracking-wider text-slate-500">
+            <label className="flex flex-col gap-1 text-[10px] uppercase tracking-wider text-[var(--ink-faint)]">
               Endpoint URL
               <input
                 type="url"
@@ -301,10 +305,10 @@ export default function ServicesPage() {
                 value={probeEndpoint}
                 placeholder="https://yoursite.com"
                 onChange={(e) => setProbeEndpoint(e.target.value)}
-                className="w-full max-w-xs rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5 font-mono text-xs normal-case text-white placeholder:text-slate-500"
+                className="sp-input w-full max-w-xs font-mono normal-case"
               />
             </label>
-            <label className="flex flex-col gap-1 text-[10px] uppercase tracking-wider text-slate-500">
+            <label className="flex flex-col gap-1 text-[10px] uppercase tracking-wider text-[var(--ink-faint)]">
               Timeout (ms)
               <input
                 type="number"
@@ -313,14 +317,11 @@ export default function ServicesPage() {
                 step={250}
                 value={probeTimeout}
                 onChange={(e) => setProbeTimeout(Number(e.target.value))}
-                className="w-28 rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-xs text-white"
+                className="sp-input w-28 font-mono"
               />
             </label>
-            <button
-              type="submit"
-              className="rounded-md bg-sky-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-sky-400"
-            >
-              Add Probe
+            <button type="submit" className="sp-btn-primary">
+              Add probe
             </button>
           </form>
         ) : null}

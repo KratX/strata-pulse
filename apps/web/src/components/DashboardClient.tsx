@@ -453,6 +453,20 @@ export function DashboardClient() {
     }
   }
 
+  const latestP95 = useMemo(() => {
+    for (let i = p95.length - 1; i >= 0; i -= 1) {
+      const v = p95[i]?.v;
+      if (typeof v === "number" && Number.isFinite(v)) return v;
+    }
+    return null;
+  }, [p95]);
+  const latestRps = useMemo(() => {
+    for (let i = rps.length - 1; i >= 0; i -= 1) {
+      const v = rps[i]?.v;
+      if (typeof v === "number" && Number.isFinite(v)) return v;
+    }
+    return null;
+  }, [rps]);
   const latencyData = useMemo(() => alignSeries(p50, p95, p99), [p50, p95, p99]);
   const throughputData = useMemo(() => alignSeries(rps, errRate), [rps, errRate]);
   const activeIncidents = useMemo(
@@ -461,17 +475,27 @@ export function DashboardClient() {
   );
 
   return (
-    <div className="mx-auto flex min-h-full w-full max-w-[1600px] min-w-0 flex-col gap-4 overflow-x-hidden px-4 py-4">
+    <div className="mx-auto flex min-h-full w-full max-w-[1600px] min-w-0 flex-col gap-4 overflow-x-hidden px-4 py-5 sm:px-6">
       {/* Screen-reader live region ONLY for incident transitions */}
       <div className="sr-only" aria-live="polite">
         {incidentAnnouncement}
       </div>
 
       {/* TOP BAR */}
-      <header className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--hairline)] bg-[var(--surface)] px-4 py-3">
+      <header className="sp-card flex min-w-0 flex-wrap items-center justify-between gap-3 px-4 py-3">
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-          <span className="text-sm font-semibold text-[var(--ink)]">Console</span>
-          <span className="text-xs text-[var(--ink-muted)]">
+          <h1 className="text-sm font-semibold tracking-[-0.01em] text-[var(--ink)]">Console</h1>
+          <span className="inline-flex items-center gap-2 text-xs text-[var(--ink-muted)]">
+            <span
+              aria-hidden="true"
+              className={`h-1.5 w-1.5 rounded-full ${
+                streamStatus === "connected"
+                  ? "sp-live-dot bg-[var(--ok)]"
+                  : streamStatus === "connecting"
+                    ? "bg-[var(--accent)]"
+                    : "bg-[var(--warn)]"
+              }`}
+            />
             {streamStatus === "connected"
               ? pollMode
                 ? "Live · refreshing every 5s"
@@ -481,8 +505,8 @@ export function DashboardClient() {
                 : "Reconnecting..."}
           </span>
           {user.isDemo ? (
-            <span className="text-xs text-[var(--ink-faint)]">
-              · Demo workspace (synthetic traffic, real pipeline)
+            <span className="rounded-full border border-[var(--hairline)] bg-[var(--surface-raised)] px-2 py-0.5 text-[11px] text-[var(--ink-faint)]">
+              Demo workspace
             </span>
           ) : null}
         </div>
@@ -492,7 +516,7 @@ export function DashboardClient() {
             aria-label="Environment"
             value={environment}
             onChange={(e) => setEnvironment(e.target.value as Environment)}
-            className="rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
+            className="sp-input"
           >
             <option value="prod">env: prod</option>
             <option value="staging">env: staging</option>
@@ -502,7 +526,7 @@ export function DashboardClient() {
             aria-label="Time range"
             value={range}
             onChange={(e) => setRange(e.target.value as TimeRange)}
-            className="rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
+            className="sp-input"
           >
             {TIME_RANGES.map((r) => (
               <option key={r} value={r}>
@@ -515,7 +539,7 @@ export function DashboardClient() {
             aria-label="Region filter"
             value={region}
             onChange={(e) => setRegion(e.target.value as Region | "")}
-            className="rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
+            className="sp-input"
           >
             <option value="">All regions</option>
             {REGIONS.map((r) => (
@@ -529,7 +553,7 @@ export function DashboardClient() {
             aria-label="Service filter"
             value={serviceSlug}
             onChange={(e) => setServiceSlug(e.target.value)}
-            className="max-w-[210px] truncate rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
+            className="sp-input max-w-[210px] truncate"
           >
             <option value="">All services</option>
             {services.map((s) => (
@@ -542,7 +566,7 @@ export function DashboardClient() {
           <button
             type="button"
             onClick={() => void triggerDemoFault()}
-            className="rounded-md border border-[rgba(212,155,66,0.45)] bg-[rgba(212,155,66,0.1)] px-3 py-1.5 text-xs font-medium text-[#edd09d] hover:bg-[rgba(212,155,66,0.18)]"
+            className="rounded-lg border border-[rgba(212,155,66,0.4)] bg-[rgba(212,155,66,0.08)] px-3 py-1.5 text-xs font-medium text-[#edd09d] hover:bg-[rgba(212,155,66,0.16)]"
           >
             Inject fault
           </button>
@@ -553,57 +577,125 @@ export function DashboardClient() {
               setPipelineOpen(true);
               void fetchPipelineHealth();
             }}
-            className="rounded-md border border-[var(--hairline-strong)] bg-[var(--surface-raised)] px-3 py-1.5 text-xs font-medium text-[var(--ink)] hover:bg-white/5"
+            className="sp-btn-secondary"
           >
             {pipelineHealth?.status === "degraded" ? "Pipeline degraded" : "Pipeline health"}
           </button>
         </div>
       </header>
 
+      {/* KPI SUMMARY STRIP */}
+      <section aria-label="Workspace telemetry summary" className="grid min-w-0 grid-cols-2 gap-3 lg:grid-cols-4">
+        <div className="sp-card px-4 py-3.5">
+          <p className="text-[11px] font-medium text-[var(--ink-faint)]">Services</p>
+          <p className="mt-1 font-mono text-2xl font-medium tracking-[-0.02em] text-[var(--ink)]">
+            {servicesLoaded ? services.length : "—"}
+          </p>
+        </div>
+        <div className="sp-card px-4 py-3.5">
+          <p className="text-[11px] font-medium text-[var(--ink-faint)]">Active incidents</p>
+          <p
+            className={`mt-1 font-mono text-2xl font-medium tracking-[-0.02em] ${
+              activeIncidents.length > 0 ? "text-[var(--err)]" : "text-[var(--ok)]"
+            }`}
+          >
+            {activeIncidents.length}
+          </p>
+        </div>
+        <div className="sp-card px-4 py-3.5">
+          <p className="text-[11px] font-medium text-[var(--ink-faint)]">Latest p95 latency</p>
+          <p className="mt-1 font-mono text-2xl font-medium tracking-[-0.02em] text-[var(--ink)]">
+            {latestP95 !== null ? `${latestP95.toFixed(0)} ms` : "—"}
+          </p>
+        </div>
+        <div className="sp-card px-4 py-3.5">
+          <p className="text-[11px] font-medium text-[var(--ink-faint)]">Throughput</p>
+          <p className="mt-1 font-mono text-2xl font-medium tracking-[-0.02em] text-[var(--ink)]">
+            {latestRps !== null ? `${latestRps.toFixed(1)} req/s` : "—"}
+          </p>
+        </div>
+      </section>
+
       {faultNotice ? (
-        <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-2 text-xs text-amber-200">
-          {faultNotice}
+        <div className="flex items-center justify-between gap-2 rounded-lg border border-[rgba(212,155,66,0.4)] bg-[rgba(212,155,66,0.08)] px-4 py-2 text-xs text-[#edd09d]">
+          <span>{faultNotice}</span>
+          <button
+            type="button"
+            onClick={() => setFaultNotice(null)}
+            className="text-[#edd09d]/70 hover:text-[#edd09d]"
+          >
+            Dismiss
+          </button>
         </div>
       ) : null}
 
       {/* SERVICE HEALTH & ALWAYS-LIVE INCIDENT STRIP */}
       <section className="grid min-w-0 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {!servicesLoaded && services.length === 0 ? (
-          <div className="sm:col-span-2 xl:col-span-4 rounded-xl border border-slate-800 bg-slate-950/60 px-4 py-3 text-xs text-slate-500">
+          <div className="sp-card sm:col-span-2 xl:col-span-4 px-4 py-3.5 text-xs text-[var(--ink-faint)]">
             Loading monitored services...
           </div>
         ) : servicesError && services.length === 0 ? (
-          <div className="sm:col-span-2 xl:col-span-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
+          <div className="sm:col-span-2 xl:col-span-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[rgba(216,101,101,0.4)] bg-[rgba(216,101,101,0.08)] px-4 py-3 text-xs text-[#f0a5a5]">
             <span>{servicesError}</span>
             <button
               type="button"
               onClick={() => void fetchSnapshots()}
-              className="rounded border border-rose-400/50 px-2.5 py-1 text-xs hover:bg-rose-500/20"
+              className="sp-btn-danger"
             >
               Retry
             </button>
           </div>
         ) : services.length === 0 ? (
-          <div className="sm:col-span-2 xl:col-span-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/60 px-4 py-3.5 text-xs text-slate-400">
-            <span>No monitored services yet. Add a service and HTTP probe to start tracking.</span>
-            <Link
-              href="/app/services"
-              className="rounded-md border border-[var(--hairline-strong)] bg-[var(--surface-raised)] px-3 py-1.5 text-xs font-medium text-[var(--ink)] hover:bg-white/5"
-            >
-              Add service &amp; probe
-            </Link>
+          <div className="sp-card sm:col-span-2 xl:col-span-4 p-5">
+            <h2 className="text-sm font-semibold text-[var(--ink)]">Get started with StrataPulse</h2>
+            <p className="mt-1 text-xs text-[var(--ink-muted)]">
+              Finish these three quick steps to start seeing live uptime checks, metrics, and logs.
+            </p>
+            <div className="mt-4 grid gap-3 md:grid-cols-3">
+              <Link
+                href="/app/services"
+                className="rounded-lg border border-[var(--hairline)] bg-[var(--surface-raised)] p-3.5 hover:border-[var(--hairline-strong)]"
+              >
+                <p className="font-mono text-[10px] text-[var(--accent-strong)]">STEP 1</p>
+                <p className="mt-1 text-sm font-medium text-[var(--ink)]">Add a service &amp; probe</p>
+                <p className="mt-1 text-xs text-[var(--ink-muted)]">
+                  Monitor any public HTTPS endpoint with regional checks.
+                </p>
+              </Link>
+              <Link
+                href="/app/settings"
+                className="rounded-lg border border-[var(--hairline)] bg-[var(--surface-raised)] p-3.5 hover:border-[var(--hairline-strong)]"
+              >
+                <p className="font-mono text-[10px] text-[var(--accent-strong)]">STEP 2</p>
+                <p className="mt-1 text-sm font-medium text-[var(--ink)]">Send a sample event</p>
+                <p className="mt-1 text-xs text-[var(--ink-muted)]">
+                  Verify secret redaction and log ingestion in one click.
+                </p>
+              </Link>
+              <Link
+                href="/app/alerts"
+                className="rounded-lg border border-[var(--hairline)] bg-[var(--surface-raised)] p-3.5 hover:border-[var(--hairline-strong)]"
+              >
+                <p className="font-mono text-[10px] text-[var(--accent-strong)]">STEP 3</p>
+                <p className="mt-1 text-sm font-medium text-[var(--ink)]">Create an alert rule</p>
+                <p className="mt-1 text-xs text-[var(--ink-muted)]">
+                  Open deduplicated incidents with hysteresis protection.
+                </p>
+              </Link>
+            </div>
           </div>
         ) : (
           services.map((svc) => {
             const selected = serviceSlug === svc.slug;
             const badge =
               svc.status === "firing"
-                ? "border-rose-500/50 bg-rose-500/10 text-rose-300"
+                ? "border-[rgba(216,101,101,0.45)] bg-[rgba(216,101,101,0.1)] text-[#f0a5a5]"
                 : svc.status === "degraded"
-                  ? "border-amber-500/40 bg-amber-500/10 text-amber-300"
+                  ? "border-[rgba(212,155,66,0.42)] bg-[rgba(212,155,66,0.1)] text-[#edd09d]"
                   : svc.status === "stale" || svc.status === "no_data"
-                    ? "border-slate-600 bg-slate-800 text-slate-300"
-                    : "border-emerald-500/40 bg-emerald-500/10 text-emerald-300";
+                    ? "border-[var(--hairline-strong)] bg-[var(--surface-raised)] text-[var(--ink-muted)]"
+                    : "border-[rgba(70,168,122,0.4)] bg-[rgba(70,168,122,0.1)] text-[#8fd4b2]";
             const icon =
               svc.status === "firing"
                 ? "✖"
@@ -619,21 +711,21 @@ export function DashboardClient() {
                 onClick={() => setServiceSlug(selected ? "" : svc.slug)}
                 className={`flex min-w-0 flex-col gap-2 overflow-hidden rounded-xl border p-4 text-left transition-colors ${
                   selected
-                    ? "border-sky-400 bg-slate-900"
-                    : "border-slate-800 bg-slate-950/70 hover:border-slate-700"
+                    ? "border-[var(--accent)] bg-[var(--surface-raised)]"
+                    : "border-[var(--hairline)] bg-[var(--surface)] hover:border-[var(--hairline-strong)]"
                 }`}
               >
                 <div className="flex min-w-0 items-center justify-between gap-2">
-                  <span className="truncate text-sm font-semibold text-white" title={svc.name}>
+                  <span className="truncate text-sm font-medium text-[var(--ink)]" title={svc.name}>
                     {svc.name}
                   </span>
                   <span
-                    className={`shrink-0 rounded border px-2 py-0.5 text-[10px] font-semibold uppercase ${badge}`}
+                    className={`shrink-0 rounded border px-2 py-0.5 text-[10px] font-medium uppercase ${badge}`}
                   >
                     {icon} {svc.status.replace("_", " ")}
                   </span>
                 </div>
-                <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-0.5 font-mono text-xs text-slate-400">
+                <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-0.5 font-mono text-xs text-[var(--ink-muted)]">
                   <span>
                     Avail:{" "}
                     {svc.availability !== null ? `${(svc.availability * 100).toFixed(2)}%` : "No data"}
@@ -651,7 +743,7 @@ export function DashboardClient() {
       </section>
 
       {activeIncidents.length > 0 ? (
-        <section className="sp-fade-up flex min-w-0 flex-col gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 p-3">
+        <section className="sp-fade-up flex min-w-0 flex-col gap-2 rounded-xl border border-[rgba(216,101,101,0.4)] bg-[rgba(216,101,101,0.08)] p-3.5">
           {activeIncidents.map((inc) => (
             <div key={inc.id} className="flex min-w-0 flex-wrap items-center justify-between gap-2 text-xs">
               <button
@@ -663,7 +755,7 @@ export function DashboardClient() {
                     centerIso: inc.startedAt,
                   })
                 }
-                className="min-w-0 break-words text-left font-medium text-rose-100 hover:underline"
+                className="min-w-0 break-words text-left font-medium text-[#f5c2c2] hover:underline"
               >
                 ✖ [{inc.status.toUpperCase()}] {inc.summary} — click to inspect window logs
               </button>
@@ -671,7 +763,7 @@ export function DashboardClient() {
                 <button
                   type="button"
                   onClick={() => void acknowledgeIncident(inc.id)}
-                  className="rounded border border-rose-400/60 bg-rose-500/20 px-2.5 py-1 font-medium text-rose-100 hover:bg-rose-500/30"
+                  className="sp-btn-danger"
                 >
                   Acknowledge
                 </button>
@@ -683,20 +775,20 @@ export function DashboardClient() {
 
       {/* MAIN METRICS CANVASES (uPlot Canvas2D) */}
       <section className="grid min-w-0 gap-4 lg:grid-cols-2">
-        <div className="flex min-w-0 flex-col gap-3 overflow-hidden rounded-xl border border-slate-800/90 bg-slate-950/70 p-4">
+        <div className="sp-card flex min-w-0 flex-col gap-3 overflow-hidden p-4">
           <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
             <div>
-              <h2 className="text-sm font-semibold text-white">Regional Latency Percentiles</h2>
-              <p className="text-[11px] text-slate-400">
+              <h2 className="text-sm font-medium text-[var(--ink)]">Regional latency percentiles</h2>
+              <p className="text-[11px] text-[var(--ink-faint)]">
                 p50 / p95 / p99 via dynamic-step PromQL (uPlot Canvas2D)
               </p>
             </div>
             {metricsUnavailable ? (
-              <span className="rounded border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[10px] text-amber-300">
+              <span className="rounded border border-[rgba(212,155,66,0.4)] bg-[rgba(212,155,66,0.08)] px-2 py-0.5 text-[10px] text-[#edd09d]">
                 ▲ Metrics unavailable
               </span>
             ) : lastMetricTs ? (
-              <span className="font-mono text-[10px] text-slate-500">
+              <span className="font-mono text-[10px] text-[var(--ink-faint)]">
                 Updated {new Date(lastMetricTs).toLocaleTimeString()}
               </span>
             ) : null}
@@ -714,15 +806,15 @@ export function DashboardClient() {
           />
         </div>
 
-        <div className="flex min-w-0 flex-col gap-3 overflow-hidden rounded-xl border border-slate-800/90 bg-slate-950/70 p-4">
+        <div className="sp-card flex min-w-0 flex-col gap-3 overflow-hidden p-4">
           <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
             <div>
-              <h2 className="text-sm font-semibold text-white">Throughput &amp; Error Rate</h2>
-              <p className="text-[11px] text-slate-400">
+              <h2 className="text-sm font-medium text-[var(--ink)]">Throughput &amp; error rate</h2>
+              <p className="text-[11px] text-[var(--ink-faint)]">
                 Requests/sec and 5xx error ratio synchronized to {range} window
               </p>
             </div>
-            <span className="font-mono text-[10px] text-slate-500">
+            <span className="font-mono text-[10px] text-[var(--ink-faint)]">
               {rps.length} pts buffered
             </span>
           </div>
