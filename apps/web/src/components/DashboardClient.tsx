@@ -38,13 +38,18 @@ interface Point {
   v: number | null;
 }
 
-function alignSeries(primary: Point[], ...others: Point[][]): uPlot.AlignedData {
-  const ts = primary.map((p) => p.t);
-  const cols: Array<Array<number | null>> = [primary.map((p) => p.v)];
-  for (const arr of others) {
-    const byT = new Map(arr.map((p) => [p.t, p.v]));
-    cols.push(ts.map((t) => byT.get(t) ?? null));
-  }
+function alignSeries(...seriesList: Point[][]): uPlot.AlignedData {
+  const tsSet = new Set<number>();
+  const maps = seriesList.map((arr) => {
+    const m = new Map<number, number | null>();
+    for (const p of arr) {
+      tsSet.add(p.t);
+      m.set(p.t, p.v);
+    }
+    return m;
+  });
+  const ts = Array.from(tsSet).sort((a, b) => a - b);
+  const cols = maps.map((m) => ts.map((t) => m.get(t) ?? null));
   return [ts, ...cols] as uPlot.AlignedData;
 }
 

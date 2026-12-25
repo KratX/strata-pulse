@@ -105,7 +105,8 @@ export class StreamHub {
       try {
         const parsed = BigInt(sinceNs);
         const current = this.lastLogCursorByWs.get(client.workspaceSlug);
-        if (!current || parsed < current) {
+        // Only advance cursor for new workspaces; never let one stale tab rewind everyone else.
+        if (current === undefined || parsed > current) {
           this.lastLogCursorByWs.set(client.workspaceSlug, parsed);
         }
       } catch {
@@ -126,6 +127,12 @@ export class StreamHub {
 
     return () => {
       this.clients.delete(fullClient.id);
+      const stillActive = Array.from(this.clients.values()).some(
+        (c) => c.workspaceSlug === fullClient.workspaceSlug
+      );
+      if (!stillActive) {
+        this.lastLogCursorByWs.delete(fullClient.workspaceSlug);
+      }
       this.stopTimersIfIdle();
     };
   }
@@ -246,7 +253,12 @@ export class StreamHub {
 
         let maxNs = lastCursor;
         for (const entry of entries) {
-          const entryNs = BigInt(entry.ts_ns);
+          let entryNs: bigint;
+          try {
+            entryNs = BigInt(entry.ts_ns);
+          } catch {
+            continue;
+          }
           if (entryNs > maxNs) maxNs = entryNs;
 
           for (const client of this.clients.values()) {

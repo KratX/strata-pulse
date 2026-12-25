@@ -28,8 +28,16 @@ const ingestRateLimit = createRateLimiter({
   windowMs: 60_000,
   keyPrefix: "ingest",
   keyFn: (req) => {
-    const h = req.headers.authorization ?? req.headers["x-api-key"] ?? req.ip;
-    return typeof h === "string" ? h.slice(0, 24) : req.ip;
+    const auth = typeof req.headers.authorization === "string" ? req.headers.authorization : "";
+    const rawKey = auth.toLowerCase().startsWith("bearer ")
+      ? auth.slice(7).trim()
+      : typeof req.headers["x-api-key"] === "string"
+        ? req.headers["x-api-key"].trim()
+        : "";
+    if (rawKey.startsWith("sp_live_")) {
+      return `key:${hashToken(rawKey).slice(0, 24)}`;
+    }
+    return `ip:${req.ip}`;
   },
 });
 
@@ -339,23 +347,40 @@ export async function saasRoutes(app: FastifyInstance): Promise<void> {
         });
       }
 
-      const memCount =
-        (
-          await db
-            .select({ value: count() })
-            .from(workspaceMembers)
-            .where(eq(workspaceMembers.workspaceId, user.workspaceId))
-        )[0]?.value ?? 0;
-
-      if (memCount >= FREE_TIER_QUOTAS.maxMembers) {
-        return reply.code(409).send({
-          error: "quota_exceeded",
-          message: `Free Forever plan limit reached (${FREE_TIER_QUOTAS.maxMembers} members).`,
-        });
-      }
-
       const email = parsed.data.email.trim().toLowerCase();
       let targetUser = (await db.select().from(users).where(eq(users.email, email)).limit(1))[0];
+      const existingMember = targetUser
+        ? (
+            await db
+              .select({ userId: workspaceMembers.userId })
+              .from(workspaceMembers)
+              .where(
+                and(
+                  eq(workspaceMembers.workspaceId, user.workspaceId),
+                  eq(workspaceMembers.userId, targetUser.id)
+                )
+              )
+              .limit(1)
+          )[0]
+        : undefined;
+
+      if (!existingMember) {
+        const memCount =
+          (
+            await db
+              .select({ value: count() })
+              .from(workspaceMembers)
+              .where(eq(workspaceMembers.workspaceId, user.workspaceId))
+          )[0]?.value ?? 0;
+
+        if (memCount >= FREE_TIER_QUOTAS.maxMembers) {
+          return reply.code(409).send({
+            error: "quota_exceeded",
+            message: `Workspace limit reached (${FREE_TIER_QUOTAS.maxMembers} members).`,
+          });
+        }
+      }
+
       if (!targetUser) {
         if (!parsed.data.password) {
           return reply.code(400).send({

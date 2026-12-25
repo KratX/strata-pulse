@@ -4,6 +4,8 @@ import {
   EnvironmentSchema,
   RegionSchema,
   SeveritySchema,
+  TIME_RANGE_SECONDS,
+  TimeRangeSchema,
 } from "@stratapulse/contracts";
 import { env } from "../config.js";
 import { queryCache } from "../lib/cache.js";
@@ -13,6 +15,7 @@ import { requireAuth } from "../middleware/auth.js";
 
 const LogsQuerySchema = z.object({
   env: EnvironmentSchema.default("prod"),
+  range: TimeRangeSchema.default("15m"),
   service: z.string().max(64).regex(/^[a-z0-9-]*$/).optional(),
   region: RegionSchema.optional(),
   severity: SeveritySchema.optional(),
@@ -31,13 +34,15 @@ export async function logRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(400).send({ error: "validation_error", issues: parsed.error.issues });
     }
 
-    const { env: environment, service, region, severity, q, from, to, limit, cursor } = parsed.data;
+    const { env: environment, range, service, region, severity, q, from, to, limit, cursor } = parsed.data;
+    const rangeMs = TIME_RANGE_SECONDS[range] * 1000;
     const endMs = cursor
       ? Number(BigInt(cursor) / 1_000_000n)
       : to
         ? new Date(to).getTime()
         : Date.now();
-    const startMs = from ? new Date(from).getTime() : endMs - 15 * 60 * 1000;
+    const rawStartMs = from ? new Date(from).getTime() : endMs - rangeMs;
+    const startMs = rawStartMs < endMs ? rawStartMs : endMs - rangeMs;
 
     const endNs = cursor ? (BigInt(cursor) - 1n).toString() : (BigInt(endMs) * 1_000_000n).toString();
     const startNs = (BigInt(Math.max(0, startMs)) * 1_000_000n).toString();

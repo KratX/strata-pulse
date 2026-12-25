@@ -59,6 +59,51 @@ import { validateProbeUrlEdge } from "./lib/ssrf.js";
 import { runScheduledChecks } from "./cron.js";
 
 const ROLE_RANK: Record<WorkspaceRole, number> = { viewer: 1, operator: 2, admin: 3 };
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SERVICE_SLUG_RE = /^[a-z0-9-]{1,64}$/;
+const ALLOWED_REGIONS = new Set(["us-east", "us-west", "eu-central", "ap-south"]);
+const ALLOWED_SEVERITIES = new Set(["debug", "info", "warn", "error"]);
+
+function isUuid(v: string): boolean {
+  return UUID_RE.test(v);
+}
+
+function forceWorkspaceAttr(
+  attrs: Array<{ key: string; value: Record<string, unknown> }> | undefined,
+  workspaceSlug: string
+) {
+  const cleaned = (attrs ?? []).filter((a) => a.key !== "workspace_id");
+  cleaned.push({ key: "workspace_id", value: { stringValue: workspaceSlug } });
+  return cleaned;
+}
+
+function enforceOtlpMetricsWorkspace(payload: Record<string, unknown>, workspaceSlug: string): void {
+  if (!Array.isArray(payload.resourceMetrics)) return;
+  for (const rm of payload.resourceMetrics as Array<Record<string, unknown>>) {
+    const resource = (rm.resource ?? {}) as Record<string, unknown>;
+    resource.attributes = forceWorkspaceAttr(
+      resource.attributes as Array<{ key: string; value: Record<string, unknown> }> | undefined,
+      workspaceSlug
+    );
+    rm.resource = resource;
+    if (!Array.isArray(rm.scopeMetrics)) continue;
+    for (const sm of rm.scopeMetrics as Array<Record<string, unknown>>) {
+      if (!Array.isArray(sm.metrics)) continue;
+      for (const m of sm.metrics as Array<Record<string, unknown>>) {
+        for (const key of ["gauge", "sum", "histogram"]) {
+          const body = m[key] as { dataPoints?: Array<Record<string, unknown>> } | undefined;
+          if (!body?.dataPoints) continue;
+          for (const dp of body.dataPoints) {
+            dp.attributes = forceWorkspaceAttr(
+              dp.attributes as Array<{ key: string; value: Record<string, unknown> }> | undefined,
+              workspaceSlug
+            );
+          }
+        }
+      }
+    }
+  }
+}
 
 type AppVars = {
   sessionUser: SessionUser;
@@ -311,6 +356,15 @@ app.post("/api/auth/demo", async (c) => {
   const demoUser = (await db.select().from(users).where(eq(users.email, "demo@stratapulse.local")).limit(1))[0];
   if (!demoWs || !demoUser) return c.json({ error: "demo_unseeded", message: "Demo workspace not seeded" }, 503);
 
+  const member = (
+    await db
+      .select({ role: workspaceMembers.role })
+      .from(workspaceMembers)
+      .where(and(eq(workspaceMembers.workspaceId, demoWs.id), eq(workspaceMembers.userId, demoUser.id)))
+      .limit(1)
+  )[0];
+  if (!member) return c.json({ error: "demo_unseeded", message: "Demo membership missing" }, 503);
+
   const rawToken = randomToken(32);
   const csrfToken = randomToken(24);
   const expiresAt = new Date(Date.now() + Number(c.env.DEMO_SESSION_TTL_HOURS ?? 4) * 3_600_000);
@@ -338,7 +392,7 @@ app.post("/api/auth/demo", async (c) => {
       workspaceId: demoWs.id,
       workspaceSlug: demoWs.slug,
       workspaceName: demoWs.name,
-      role: "viewer",
+      role: member.role,
       isDemo: true,
       csrfToken,
       expiresAt: expiresAt.toISOString(),
@@ -404,14 +458,19 @@ app.post("/api/ingest/:kind", async (c) => {
               ? (lr.body as { stringValue: string }).stringValue
               : JSON.stringify(lr.body ?? {});
           const safeBody = redactLogBody(rawBody);
-          const tsNs = typeof lr.timeUnixNano === "string" ? lr.timeUnixNano : `${BigInt(Date.now()) * 1_000_000n}`;
+          const rawTs = typeof lr.timeUnixNano === "string" ? lr.timeUnixNano.trim() : "";
+          const tsNs = /^\d{10,20}$/.test(rawTs) ? rawTs : `${BigInt(Date.now()) * 1_000_000n}`;
+          const rawService = getAttr("service").trim().toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64);
+          const rawEnv = getAttr("environment").trim().toLowerCase();
+          const rawRegion = getAttr("region").trim().toLowerCase();
+          const rawSeverity = (getAttr("severity") || String(lr.severityText ?? "info")).trim().toLowerCase();
           streams.push({
             stream: {
               workspace_id: found.workspaceSlug,
-              service: getAttr("service") || "app",
-              environment: getAttr("environment") || "prod",
-              region: getAttr("region") || "us-east",
-              severity: (getAttr("severity") || String(lr.severityText ?? "info")).toLowerCase(),
+              service: rawService && SERVICE_SLUG_RE.test(rawService) ? rawService : "app",
+              environment: rawEnv === "staging" ? "staging" : "prod",
+              region: ALLOWED_REGIONS.has(rawRegion) ? rawRegion : "us-east",
+              severity: ALLOWED_SEVERITIES.has(rawSeverity) ? rawSeverity : "info",
             },
             values: [[tsNs, safeBody]],
           });
@@ -423,6 +482,7 @@ app.post("/api/ingest/:kind", async (c) => {
     return ok ? c.json({ accepted: true, workspace: found.workspaceSlug }, 202) : c.json({ error: "loki_push_failed" }, 502);
   }
 
+  enforceOtlpMetricsWorkspace(payload, found.workspaceSlug);
   const ok = await grafanaOtlpPushMetrics(c.env, payload);
   await db.update(apiKeys).set({ lastUsedAt: new Date() }).where(eq(apiKeys.id, found.keyId));
   return ok
@@ -535,8 +595,10 @@ app.delete("/api/services/:id", async (c) => {
   const sess = await getSession(c);
   if (!sess) return c.json({ error: "unauthorized" }, 401);
   if (ROLE_RANK[sess.user.role] < ROLE_RANK.admin || !checkCsrf(c, sess.user)) return c.json({ error: "forbidden" }, 403);
+  const id = c.req.param("id");
+  if (!isUuid(id)) return c.json({ error: "invalid_id" }, 400);
   const db = createDb(c.env.DATABASE_URL);
-  const [del] = await db.delete(services).where(and(eq(services.id, c.req.param("id")), eq(services.workspaceId, sess.user.workspaceId))).returning();
+  const [del] = await db.delete(services).where(and(eq(services.id, id), eq(services.workspaceId, sess.user.workspaceId))).returning();
   return del ? c.json({ ok: true }) : c.json({ error: "not_found" }, 404);
 });
 
@@ -573,6 +635,8 @@ app.patch("/api/probes/:id", async (c) => {
   const sess = await getSession(c);
   if (!sess) return c.json({ error: "unauthorized" }, 401);
   if (ROLE_RANK[sess.user.role] < ROLE_RANK.admin || !checkCsrf(c, sess.user)) return c.json({ error: "forbidden" }, 403);
+  const id = c.req.param("id");
+  if (!isUuid(id)) return c.json({ error: "invalid_id" }, 400);
   const parsed = z.object({
     enabled: z.boolean().optional(),
     endpoint: z.string().url().optional(),
@@ -587,7 +651,7 @@ app.patch("/api/probes/:id", async (c) => {
   const [updated] = await db
     .update(probes)
     .set(parsed.data)
-    .where(and(eq(probes.id, c.req.param("id")), eq(probes.workspaceId, sess.user.workspaceId)))
+    .where(and(eq(probes.id, id), eq(probes.workspaceId, sess.user.workspaceId)))
     .returning();
   return updated ? c.json({ probe: updated }) : c.json({ error: "not_found" }, 404);
 });
@@ -596,8 +660,10 @@ app.delete("/api/probes/:id", async (c) => {
   const sess = await getSession(c);
   if (!sess) return c.json({ error: "unauthorized" }, 401);
   if (ROLE_RANK[sess.user.role] < ROLE_RANK.admin || !checkCsrf(c, sess.user)) return c.json({ error: "forbidden" }, 403);
+  const id = c.req.param("id");
+  if (!isUuid(id)) return c.json({ error: "invalid_id" }, 400);
   const db = createDb(c.env.DATABASE_URL);
-  const [del] = await db.delete(probes).where(and(eq(probes.id, c.req.param("id")), eq(probes.workspaceId, sess.user.workspaceId))).returning();
+  const [del] = await db.delete(probes).where(and(eq(probes.id, id), eq(probes.workspaceId, sess.user.workspaceId))).returning();
   return del ? c.json({ ok: true }) : c.json({ error: "not_found" }, 404);
 });
 
@@ -608,7 +674,8 @@ app.get("/api/metrics/latency", async (c) => {
   const range = TimeRangeSchema.catch("15m").parse(c.req.query("range"));
   const environment = EnvironmentSchema.catch("prod").parse(c.req.query("env"));
   const region = RegionSchema.optional().catch(undefined).parse(c.req.query("region"));
-  const service = c.req.query("service") || undefined;
+  const rawService = c.req.query("service");
+  const service = rawService && SERVICE_SLUG_RE.test(rawService) ? rawService : undefined;
   const rangeSec = TIME_RANGE_SECONDS[range];
   const stepSec = calculatePromqlStepSeconds(rangeSec, { minStepSeconds: 15, targetPoints: 600 });
   const endSec = Math.floor(Date.now() / 1000);
@@ -657,7 +724,8 @@ app.get("/api/metrics/throughput", async (c) => {
   const range = TimeRangeSchema.catch("15m").parse(c.req.query("range"));
   const environment = EnvironmentSchema.catch("prod").parse(c.req.query("env"));
   const region = RegionSchema.optional().catch(undefined).parse(c.req.query("region"));
-  const service = c.req.query("service") || undefined;
+  const rawService = c.req.query("service");
+  const service = rawService && SERVICE_SLUG_RE.test(rawService) ? rawService : undefined;
   const rangeSec = TIME_RANGE_SECONDS[range];
   const stepSec = calculatePromqlStepSeconds(rangeSec, { minStepSeconds: 15, targetPoints: 600 });
   const endSec = Math.floor(Date.now() / 1000);
@@ -781,8 +849,10 @@ app.delete("/api/api-keys/:id", async (c) => {
   const sess = await getSession(c);
   if (!sess) return c.json({ error: "unauthorized" }, 401);
   if (ROLE_RANK[sess.user.role] < ROLE_RANK.admin || !checkCsrf(c, sess.user)) return c.json({ error: "forbidden" }, 403);
+  const id = c.req.param("id");
+  if (!isUuid(id)) return c.json({ error: "invalid_id" }, 400);
   const db = createDb(c.env.DATABASE_URL);
-  await db.update(apiKeys).set({ revokedAt: new Date() }).where(and(eq(apiKeys.id, c.req.param("id")), eq(apiKeys.workspaceId, sess.user.workspaceId)));
+  await db.update(apiKeys).set({ revokedAt: new Date() }).where(and(eq(apiKeys.id, id), eq(apiKeys.workspaceId, sess.user.workspaceId)));
   return c.json({ ok: true });
 });
 
@@ -822,6 +892,8 @@ app.patch("/api/alert-rules/:id", async (c) => {
   const sess = await getSession(c);
   if (!sess) return c.json({ error: "unauthorized" }, 401);
   if (ROLE_RANK[sess.user.role] < ROLE_RANK.admin || !checkCsrf(c, sess.user)) return c.json({ error: "forbidden" }, 403);
+  const id = c.req.param("id");
+  if (!isUuid(id)) return c.json({ error: "invalid_id" }, 400);
   const parsed = z.object({
     enabled: z.boolean().optional(),
     name: z.string().min(3).max(120).optional(),
@@ -833,7 +905,7 @@ app.patch("/api/alert-rules/:id", async (c) => {
   const [updated] = await db
     .update(alertRules)
     .set(parsed.data)
-    .where(and(eq(alertRules.id, c.req.param("id")), eq(alertRules.workspaceId, sess.user.workspaceId)))
+    .where(and(eq(alertRules.id, id), eq(alertRules.workspaceId, sess.user.workspaceId)))
     .returning();
   return updated ? c.json({ rule: updated }) : c.json({ error: "not_found" }, 404);
 });
@@ -842,10 +914,12 @@ app.delete("/api/alert-rules/:id", async (c) => {
   const sess = await getSession(c);
   if (!sess) return c.json({ error: "unauthorized" }, 401);
   if (ROLE_RANK[sess.user.role] < ROLE_RANK.admin || !checkCsrf(c, sess.user)) return c.json({ error: "forbidden" }, 403);
+  const id = c.req.param("id");
+  if (!isUuid(id)) return c.json({ error: "invalid_id" }, 400);
   const db = createDb(c.env.DATABASE_URL);
   const [del] = await db
     .delete(alertRules)
-    .where(and(eq(alertRules.id, c.req.param("id")), eq(alertRules.workspaceId, sess.user.workspaceId)))
+    .where(and(eq(alertRules.id, id), eq(alertRules.workspaceId, sess.user.workspaceId)))
     .returning();
   return del ? c.json({ ok: true }) : c.json({ error: "not_found" }, 404);
 });
@@ -870,11 +944,13 @@ app.post("/api/incidents/:id/acknowledge", async (c) => {
   const sess = await getSession(c);
   if (!sess) return c.json({ error: "unauthorized" }, 401);
   if (ROLE_RANK[sess.user.role] < ROLE_RANK.operator || !checkCsrf(c, sess.user)) return c.json({ error: "forbidden" }, 403);
+  const id = c.req.param("id");
+  if (!isUuid(id)) return c.json({ error: "invalid_id" }, 400);
   const db = createDb(c.env.DATABASE_URL);
   const [updated] = await db
     .update(incidents)
     .set({ status: "acknowledged", acknowledgedAt: new Date(), acknowledgedBy: sess.user.id })
-    .where(and(eq(incidents.id, c.req.param("id")), eq(incidents.workspaceId, sess.user.workspaceId), eq(incidents.status, "open")))
+    .where(and(eq(incidents.id, id), eq(incidents.workspaceId, sess.user.workspaceId), eq(incidents.status, "open")))
     .returning();
   return updated ? c.json({ incident: updated }) : c.json({ error: "not_found" }, 404);
 });
@@ -919,6 +995,7 @@ app.delete("/api/members/:userId", async (c) => {
   if (!sess) return c.json({ error: "unauthorized" }, 401);
   if (ROLE_RANK[sess.user.role] < ROLE_RANK.admin || !checkCsrf(c, sess.user)) return c.json({ error: "forbidden" }, 403);
   const targetUserId = c.req.param("userId");
+  if (!isUuid(targetUserId)) return c.json({ error: "invalid_id" }, 400);
   if (targetUserId === sess.user.id) {
     return c.json({ error: "cannot_remove_self", message: "You cannot remove yourself from the workspace." }, 400);
   }

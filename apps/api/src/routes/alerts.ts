@@ -1,10 +1,11 @@
 import type { FastifyInstance } from "fastify";
-import { and, desc, eq } from "drizzle-orm";
+import { and, count, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import {
   AlertMetricSchema,
   AlertOperatorSchema,
   AlertSeveritySchema,
+  FREE_TIER_QUOTAS,
   IncidentStatusSchema,
   type Incident,
 } from "@stratapulse/contracts";
@@ -80,6 +81,20 @@ export async function alertRoutes(app: FastifyInstance): Promise<void> {
           .limit(1)
       )[0];
       if (!svc) return reply.code(404).send({ error: "service_not_found" });
+
+      const ruleCount =
+        (
+          await db
+            .select({ value: count() })
+            .from(alertRules)
+            .where(eq(alertRules.workspaceId, user.workspaceId))
+        )[0]?.value ?? 0;
+      if (ruleCount >= FREE_TIER_QUOTAS.maxAlertRules) {
+        return reply.code(409).send({
+          error: "quota_exceeded",
+          message: `Workspace limit reached (${FREE_TIER_QUOTAS.maxAlertRules} alert rules).`,
+        });
+      }
 
       const [created] = await db
         .insert(alertRules)

@@ -140,7 +140,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
         action: "workspace.created",
         resourceType: "workspace",
         resourceId: ws.id,
-        metadataJson: { plan: "free-forever", slug: ws.slug },
+        metadataJson: { source: "self-serve", slug: ws.slug },
       });
 
       return { user, ws };

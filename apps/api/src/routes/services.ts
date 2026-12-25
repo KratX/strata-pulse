@@ -57,21 +57,29 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
       fetchActiveFaults(),
     ]);
 
-    let probeMap = new Map<string, number>();
+    const probeMap = new Map<string, number>();
     let promUp = true;
     try {
-      const vec = await promInstantQuery(
-        buildProbeAvailabilityPromql(
-          { workspaceSlug: user.workspaceSlug, environment: "prod" },
-          300
-        )
-      );
-      for (const s of vec) {
-        const svcSlug = s.metric.service;
-        const val = Number(s.value[1]);
-        if (svcSlug && Number.isFinite(val)) {
-          const prev = probeMap.get(svcSlug);
-          probeMap.set(svcSlug, prev === undefined ? val : Math.min(prev, val));
+      const [prodVec, stagingVec] = await Promise.all([
+        promInstantQuery(
+          buildProbeAvailabilityPromql({ workspaceSlug: user.workspaceSlug, environment: "prod" }, 300)
+        ),
+        promInstantQuery(
+          buildProbeAvailabilityPromql({ workspaceSlug: user.workspaceSlug, environment: "staging" }, 300)
+        ),
+      ]);
+      for (const [envName, vec] of [
+        ["prod", prodVec],
+        ["staging", stagingVec],
+      ] as const) {
+        for (const s of vec) {
+          const svcSlug = s.metric.service;
+          const val = Number(s.value[1]);
+          if (svcSlug && Number.isFinite(val)) {
+            const key = `${envName}:${svcSlug}`;
+            const prev = probeMap.get(key);
+            probeMap.set(key, prev === undefined ? val : Math.min(prev, val));
+          }
         }
       }
     } catch {
@@ -81,13 +89,13 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
     const result = svcRows.map((svc) => {
       const svcIncidents = activeIncidents.filter((i) => i.serviceId === svc.id);
       const hasCritical = svcIncidents.some((i) => i.severity === "critical");
-      const avail = probeMap.get(svc.slug) ?? null;
+      const avail = probeMap.get(`${svc.environment}:${svc.slug}`) ?? null;
 
       let status: "healthy" | "degraded" | "firing" | "stale" | "no_data" = "healthy";
       if (!promUp) status = "stale";
       else if (hasCritical || svcIncidents.length > 0) status = "firing";
       else if (avail !== null && avail < 0.99) status = "degraded";
-      else if (avail === null && svc.slug === "api-gateway") status = "no_data";
+      else if (avail === null) status = "no_data";
 
       return {
         id: svc.id,
