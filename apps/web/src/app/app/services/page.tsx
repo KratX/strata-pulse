@@ -47,7 +47,7 @@ export default function ServicesPage() {
   const [probeServiceId, setProbeServiceId] = useState(initialServices[0]?.id ?? "");
   const [probeRegion, setProbeRegion] = useState<Region>("us-east");
   const [probeEndpoint, setProbeEndpoint] = useState("");
-  const [probeTimeout, setProbeTimeout] = useState(3000);
+  const [probeTimeout, setProbeTimeout] = useState("3000");
 
   const servicesRef = useRef<ServiceSummary[]>(services);
   const probesRef = useRef<ProbeRow[]>(probes);
@@ -115,6 +115,11 @@ export default function ServicesPage() {
 
   async function createProbe(e: React.FormEvent) {
     e.preventDefault();
+    const timeoutMs = Number(probeTimeout);
+    if (!Number.isFinite(timeoutMs) || timeoutMs < 200 || timeoutMs > 5000) {
+      showToast("Timeout must be between 200 and 5000 ms.", "error");
+      return;
+    }
     const res = await fetch("/api/probes", {
       method: "POST",
       credentials: "include",
@@ -123,7 +128,7 @@ export default function ServicesPage() {
         serviceId: probeServiceId,
         region: probeRegion,
         endpoint: probeEndpoint,
-        timeoutMs: Number(probeTimeout),
+        timeoutMs: Math.round(timeoutMs),
       }),
     });
     const body = (await res.json().catch(() => ({}))) as { message?: string };
@@ -262,7 +267,7 @@ export default function ServicesPage() {
             <tbody className="divide-y divide-slate-800/60">
               {services.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-6 text-center text-slate-500">
+                  <td colSpan={isAdmin ? 6 : 5} className="py-6 text-center text-slate-500">
                     No services yet. Add one above or send a sample event from Settings.
                   </td>
                 </tr>
@@ -341,7 +346,7 @@ export default function ServicesPage() {
                 max={5000}
                 step={250}
                 value={probeTimeout}
-                onChange={(e) => setProbeTimeout(Number(e.target.value))}
+                onChange={(e) => setProbeTimeout(e.target.value)}
                 className="sp-input w-28 font-mono"
               />
             </label>
@@ -367,7 +372,7 @@ export default function ServicesPage() {
             <tbody className="divide-y divide-slate-800/60">
               {probes.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-6 text-center text-slate-500">
+                  <td colSpan={isAdmin ? 7 : 6} className="py-6 text-center text-slate-500">
                     No probes configured.
                   </td>
                 </tr>

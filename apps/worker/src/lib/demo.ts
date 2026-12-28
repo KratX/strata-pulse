@@ -68,8 +68,11 @@ export const DEMO_SERVICE_SPECS: DemoServiceSpec[] = [
 ];
 
 function pseudoRand(seed: number): number {
-  const x = Math.sin(seed * 12.9898 + 78.233) * 43758.5453;
-  return x - Math.floor(x);
+  // Deterministic avalanche hash (well-distributed unlike raw Math.sin)
+  let h = Math.imul(seed ^ 0x9e3779b9, 0x85ebca6b);
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+  h = (h ^ (h >>> 16)) >>> 0;
+  return h / 0x1_0000_0000;
 }
 
 export function isSyntheticDemoEndpoint(endpoint: string): boolean {

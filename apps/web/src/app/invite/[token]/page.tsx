@@ -44,8 +44,8 @@ export default function AcceptInvitePage() {
         <div>
           <h1 className="ts-title text-3xl text-[var(--ink)]">Accept workspace invite</h1>
           <p className="mt-2 text-sm text-[var(--ink-muted)]">
-            New to StrataPulse? Set a password below. Already have an account? You can leave the
-            password field blank and join directly.
+            New to StrataPulse? Choose a password below. Already have an account? Enter your
+            existing password (or sign in first with that email) to accept this invite.
           </p>
         </div>
 
@@ -54,7 +54,7 @@ export default function AcceptInvitePage() {
           className="flex flex-col gap-4 rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-6"
         >
           <label className="flex flex-col gap-1.5 text-sm text-[var(--ink)]">
-            Password (required for new accounts)
+            Password (leave blank only if already signed in as the invited email)
             <input
               type="password"
               minLength={8}

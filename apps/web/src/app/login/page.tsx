@@ -58,18 +58,17 @@ export default function LoginPage() {
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch("/api/auth/oauth/github", { redirect: "manual" });
-      if (res.status === 501) {
-        const body = (await res.json().catch(() => ({}))) as { message?: string };
+      const checkRes = await fetch("/api/auth/oauth/github?check=1");
+      const data = (await checkRes.json().catch(() => ({}))) as { configured?: boolean };
+      if (!data.configured) {
         setError(
-          body.message ??
-            "GitHub OAuth is not configured on this deployment yet. Use email/password or the live demo."
+          "GitHub sign-in is not configured on this deployment yet (set GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET on the Worker). Use email/password or the live demo."
         );
         return;
       }
       window.location.href = "/api/auth/oauth/github";
     } catch {
-      window.location.href = "/api/auth/oauth/github";
+      setError("Could not reach the API. Please try again.");
     } finally {
       setBusy(false);
     }

@@ -121,7 +121,23 @@ export function LogExplorer({
 
   useEffect(() => {
     setActiveRowIdx((prev) => (prev >= filtered.length ? Math.max(-1, filtered.length - 1) : prev));
+    // Clamp/reset scroll offset whenever filtering shrinks the row count so the virtualized table never renders blank.
+    const el = scrollRef.current;
+    if (el) {
+      const maxScroll = Math.max(0, filtered.length * ROW_HEIGHT - (el.clientHeight || 288) + 32);
+      if (el.scrollTop > maxScroll) {
+        el.scrollTop = maxScroll;
+        setScrollTop(maxScroll);
+      }
+    }
   }, [filtered.length]);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (el) el.scrollTop = 0;
+    setScrollTop(0);
+    setActiveRowIdx(-1);
+  }, [search, severityFilter]);
 
   // Keyboard shortcuts: "/" focuses search, "j"/"k" moves rows, "Enter" opens drawer, "Esc" closes drawer
   useEffect(() => {
@@ -324,7 +340,7 @@ export function LogExplorer({
                 return (
                   <tr
                     key={`${entry.event_id}-${entry.ts_ns}`}
-                    style={{ height: `${ROW_HEIGHT}px` }}
+                    style={{ height: `${ROW_HEIGHT}px`, maxHeight: `${ROW_HEIGHT}px` }}
                     onClick={() => {
                       setActiveRowIdx(rowIdx);
                       setSelected(entry);
@@ -333,16 +349,16 @@ export function LogExplorer({
                     onKeyDown={(e) => {
                       if (e.key === "Enter") setSelected(entry);
                     }}
-                    className={`cursor-pointer focus:outline-none ${
+                    className={`box-border cursor-pointer overflow-hidden focus:outline-none ${
                       isActive
                         ? "bg-sky-500/15 ring-1 ring-inset ring-sky-500/40"
                         : "hover:bg-slate-800/50 focus:bg-slate-800/60"
                     }`}
                   >
-                    <td className="truncate whitespace-nowrap px-2.5 py-1 text-slate-400 sm:px-3">
+                    <td className="truncate whitespace-nowrap px-2.5 py-0.5 text-slate-400 sm:px-3">
                       {entry.ts.slice(11, 23)}
                     </td>
-                    <td className="overflow-hidden px-1.5 py-1 sm:px-2">
+                    <td className="overflow-hidden px-1.5 py-0.5 sm:px-2">
                       <button
                         type="button"
                         title={`Filter severity: ${entry.severity}`}
@@ -350,12 +366,12 @@ export function LogExplorer({
                           e.stopPropagation();
                           onSeverityChange(severityFilter === entry.severity ? "" : entry.severity);
                         }}
-                        className={`inline-block rounded border px-1.5 py-0.5 text-[10px] font-semibold uppercase hover:brightness-125 ${SEV_STYLES[entry.severity]}`}
+                        className={`inline-block rounded border px-1.5 py-0 text-[10px] font-semibold uppercase leading-4 hover:brightness-125 ${SEV_STYLES[entry.severity]}`}
                       >
                         {entry.severity}
                       </button>
                     </td>
-                    <td className="hidden truncate px-2 py-1 sm:table-cell" title={entry.service}>
+                    <td className="hidden truncate px-2 py-0.5 sm:table-cell" title={entry.service}>
                       {onFilterService ? (
                         <button
                           type="button"
@@ -371,7 +387,7 @@ export function LogExplorer({
                         <span className="text-sky-300">{entry.service}</span>
                       )}
                     </td>
-                    <td className="hidden truncate whitespace-nowrap px-2 py-1 md:table-cell">
+                    <td className="hidden truncate whitespace-nowrap px-2 py-0.5 md:table-cell">
                       {onFilterRegion ? (
                         <button
                           type="button"
@@ -387,10 +403,10 @@ export function LogExplorer({
                         <span className="text-slate-400">{entry.region}</span>
                       )}
                     </td>
-                    <td className="truncate px-2.5 py-1 text-slate-200 sm:px-3">
+                    <td className="truncate px-2.5 py-0.5 text-slate-200 sm:px-3">
                       <HighlightedText text={entry.msg} query={search} />
                     </td>
-                    <td className="truncate whitespace-nowrap px-2 py-1 text-right text-slate-400 sm:px-3">
+                    <td className="truncate whitespace-nowrap px-2 py-0.5 text-right text-slate-400 sm:px-3">
                       {entry.duration_ms !== undefined ? `${entry.duration_ms}ms` : "—"}
                     </td>
                   </tr>

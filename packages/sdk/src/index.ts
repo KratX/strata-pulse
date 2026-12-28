@@ -88,6 +88,7 @@ export function createPulse(config: PulseConfig): PulseClient {
   const fetchFn = config.fetchImpl ?? globalThis.fetch;
 
   const queue: QueuedRecord[] = [];
+  const maxQueueSize = 500;
   let inFlight: Promise<boolean> | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
 
@@ -129,9 +130,19 @@ export function createPulse(config: PulseConfig): PulseClient {
     }
     if (queue.length === 0) return true;
     const batch = queue.splice(0, queue.length);
-    inFlight = sendRecords(batch).finally(() => {
-      inFlight = null;
-    });
+    inFlight = sendRecords(batch)
+      .then((ok) => {
+        if (!ok && silent) {
+          // Requeue failed batch (bounded) so transient network blips do not drop logs.
+          const merged = [...batch, ...queue];
+          queue.length = 0;
+          queue.push(...merged.slice(Math.max(0, merged.length - maxQueueSize)));
+        }
+        return ok;
+      })
+      .finally(() => {
+        inFlight = null;
+      });
     return inFlight;
   }
 
@@ -148,10 +159,11 @@ export function createPulse(config: PulseConfig): PulseClient {
   }
 
   async function log(severity: PulseSeverity, msg: string, meta?: PulseLogMeta): Promise<boolean> {
+    // Spread meta first so callers cannot accidentally overwrite reserved ts/msg fields.
     const payload: Record<string, unknown> = {
+      ...(meta ?? {}),
       ts: new Date().toISOString(),
       msg,
-      ...(meta ?? {}),
     };
     const record: QueuedRecord = {
       timeUnixNano: nowUnixNano(),

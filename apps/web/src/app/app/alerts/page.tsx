@@ -94,7 +94,7 @@ export default function AlertsPage() {
   const [serviceId, setServiceId] = useState(initialServices[0]?.id ?? "");
   const [metric, setMetric] = useState("probe_availability");
   const [operator, setOperator] = useState("lt");
-  const [threshold, setThreshold] = useState(0.8);
+  const [threshold, setThreshold] = useState("0.95");
   const [severity, setSeverity] = useState<"warning" | "critical">("critical");
 
   const rulesRef = useRef<AlertRuleRow[]>(rules);
@@ -141,7 +141,7 @@ export default function AlertsPage() {
     }
     workspaceCache.alertsPage = {
       rules: nextRules,
-      incidents: nextIncidents,
+      incidents: statusFilter ? workspaceCache.alertsPage?.incidents ?? nextIncidents : nextIncidents,
       services: nextServices,
     };
   }, [statusFilter]);
@@ -236,12 +236,20 @@ export default function AlertsPage() {
     if (metric === "p95_latency_ms") return observedPreview.p95 !== null ? `${observedPreview.p95.toFixed(1)} ms` : "no data";
     if (metric === "p99_latency_ms") return observedPreview.p99 !== null ? `${observedPreview.p99.toFixed(1)} ms` : "no data";
     if (metric === "request_rate") return observedPreview.rps !== null ? `${observedPreview.rps.toFixed(1)} req/s` : "no data";
-    if (metric === "error_rate") return observedPreview.errorRate !== null ? `${observedPreview.errorRate.toFixed(2)}%` : "no data";
+    if (metric === "error_rate")
+      return observedPreview.errorRate !== null
+        ? `${(observedPreview.errorRate / 100).toFixed(4)} (${observedPreview.errorRate.toFixed(2)}% — enter threshold as 0–1 ratio)`
+        : "no data (enter threshold as 0–1 ratio, e.g. 0.05 = 5%)";
     return "no data";
   })();
 
   async function createRule(e: React.FormEvent) {
     e.preventDefault();
+    const numericThreshold = Number(threshold);
+    if (!Number.isFinite(numericThreshold) || threshold.trim() === "") {
+      showToast("Enter a valid numeric threshold.", "error");
+      return;
+    }
     const res = await fetch("/api/alert-rules", {
       method: "POST",
       credentials: "include",
@@ -251,9 +259,9 @@ export default function AlertsPage() {
         name,
         metric,
         operator,
-        threshold: Number(threshold),
+        threshold: numericThreshold,
         severity,
-        windowSeconds: metric === "probe_availability" ? 30 : 60,
+        windowSeconds: 60,
         forDurationSeconds: 0,
         resolveForDurationSeconds: 30,
       }),
@@ -426,7 +434,26 @@ export default function AlertsPage() {
             </select>
             <select
               value={metric}
-              onChange={(e) => setMetric(e.target.value)}
+              onChange={(e) => {
+                const next = e.target.value;
+                setMetric(next);
+                if (next === "probe_availability") {
+                  setOperator("lt");
+                  setThreshold("0.95");
+                } else if (next === "error_rate") {
+                  setOperator("gt");
+                  setThreshold("0.05");
+                } else if (next === "p95_latency_ms") {
+                  setOperator("gt");
+                  setThreshold("250");
+                } else if (next === "p99_latency_ms") {
+                  setOperator("gt");
+                  setThreshold("500");
+                } else if (next === "request_rate") {
+                  setOperator("gt");
+                  setThreshold("10");
+                }
+              }}
               className="sp-input"
             >
               <option value="probe_availability">probe_availability</option>
@@ -450,8 +477,8 @@ export default function AlertsPage() {
               step="any"
               required
               value={threshold}
-              onChange={(e) => setThreshold(Number(e.target.value))}
-              className="sp-input w-20 font-mono"
+              onChange={(e) => setThreshold(e.target.value)}
+              className="sp-input w-24 font-mono"
             />
             <select
               value={severity}
@@ -486,7 +513,7 @@ export default function AlertsPage() {
             <tbody className="divide-y divide-slate-800/60">
               {rules.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="py-6 text-center text-slate-500">
+                  <td colSpan={isAdmin ? 5 : 4} className="py-6 text-center text-slate-500">
                     No alert rules configured.
                   </td>
                 </tr>
@@ -562,7 +589,7 @@ export default function AlertsPage() {
             <tbody className="divide-y divide-slate-800/60">
               {incidents.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="py-6 text-center text-slate-500">
+                  <td colSpan={canAck ? 5 : 4} className="py-6 text-center text-slate-500">
                     No incidents recorded.
                   </td>
                 </tr>
@@ -671,7 +698,7 @@ export default function AlertsPage() {
             <tbody className="divide-y divide-[var(--hairline)]">
               {silences.length === 0 ? (
                 <tr>
-                  <td colSpan={4} className="py-5 text-center text-[var(--ink-faint)]">
+                  <td colSpan={canAck ? 4 : 3} className="py-5 text-center text-[var(--ink-faint)]">
                     No active maintenance windows.
                   </td>
                 </tr>

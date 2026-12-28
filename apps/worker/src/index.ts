@@ -195,6 +195,12 @@ function slugify(name: string): string {
   return `${base || "workspace"}-${randomToken(3).toLowerCase().replace(/[^a-z0-9]/g, "x")}`;
 }
 
+function isUniqueViolation(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const e = err as { code?: unknown; cause?: { code?: unknown } };
+  return e.code === "23505" || e.cause?.code === "23505";
+}
+
 function isOriginAllowed(origin: string | undefined, webOrigin: string): boolean {
   if (!origin) return true;
   try {
@@ -314,10 +320,18 @@ app.post("/api/auth/signup", async (c) => {
   const csrfToken = randomToken(24);
   const expiresAt = new Date(Date.now() + Number(c.env.SESSION_TTL_HOURS ?? 24) * 3_600_000);
 
-  const [createdUser] = await db
-    .insert(users)
-    .values({ email, passwordHash: await hashPasswordWeb(parsed.data.password) })
-    .returning({ id: users.id, email: users.email });
+  let createdUser: { id: string; email: string } | undefined;
+  try {
+    [createdUser] = await db
+      .insert(users)
+      .values({ email, passwordHash: await hashPasswordWeb(parsed.data.password) })
+      .returning({ id: users.id, email: users.email });
+  } catch (err) {
+    if (isUniqueViolation(err)) {
+      return c.json({ error: "email_exists", message: "An account with that email already exists." }, 409);
+    }
+    return c.json({ error: "signup_failed" }, 500);
+  }
   if (!createdUser) return c.json({ error: "signup_failed" }, 500);
 
   let ws: typeof workspaces.$inferSelect | undefined;
@@ -595,7 +609,11 @@ app.post("/api/auth/reset-password", async (c) => {
 
   const newHash = await hashPasswordWeb(parsed.data.password);
   await db.update(users).set({ passwordHash: newHash }).where(eq(users.id, row.userId));
-  await db.update(passwordResetTokens).set({ usedAt: now }).where(eq(passwordResetTokens.id, row.id));
+  // Invalidate ALL unused reset tokens for this user, not just the one consumed.
+  await db
+    .update(passwordResetTokens)
+    .set({ usedAt: now })
+    .where(and(eq(passwordResetTokens.userId, row.userId), isNull(passwordResetTokens.usedAt)));
   await db.delete(sessions).where(eq(sessions.userId, row.userId));
   deleteCookie(c, c.env.SESSION_COOKIE_NAME ?? "sp_session", { path: "/" });
   return c.json({ ok: true, message: "Password updated. You can now sign in with your new password." });
@@ -636,11 +654,29 @@ app.post("/api/invites", async (c) => {
   if (!parsed.success) return c.json({ error: "validation_error", message: "Provide a valid email and role." }, 400);
 
   const db = createDb(c.env.DATABASE_URL);
-  const memCnt =
-    (await db.select({ value: count() }).from(workspaceMembers).where(eq(workspaceMembers.workspaceId, sess.user.workspaceId)))[0]
-      ?.value ?? 0;
+  const now = new Date();
+  const [memCntRow, pendingCntRow] = await Promise.all([
+    db.select({ value: count() }).from(workspaceMembers).where(eq(workspaceMembers.workspaceId, sess.user.workspaceId)),
+    db
+      .select({ value: count() })
+      .from(workspaceInvites)
+      .where(
+        and(
+          eq(workspaceInvites.workspaceId, sess.user.workspaceId),
+          isNull(workspaceInvites.acceptedAt),
+          gt(workspaceInvites.expiresAt, now)
+        )
+      ),
+  ]);
+  const memCnt = (memCntRow[0]?.value ?? 0) + (pendingCntRow[0]?.value ?? 0);
   if (memCnt >= FREE_TIER_QUOTAS.maxMembers) {
-    return c.json({ error: "quota_exceeded", message: `Workspace limit reached (${FREE_TIER_QUOTAS.maxMembers} members).` }, 409);
+    return c.json(
+      {
+        error: "quota_exceeded",
+        message: `Workspace limit reached (${FREE_TIER_QUOTAS.maxMembers} members including pending invites).`,
+      },
+      409
+    );
   }
 
   const rawToken = randomToken(32);
@@ -739,12 +775,55 @@ app.post("/api/auth/accept-invite", async (c) => {
     if (!parsed.data.password) {
       return c.json({ error: "password_required", message: "Choose a password (8+ characters) to finish creating your account." }, 400);
     }
-    [userRow] = await db
-      .insert(users)
-      .values({ email: inv.email, passwordHash: await hashPasswordWeb(parsed.data.password) })
-      .returning();
+    try {
+      [userRow] = await db
+        .insert(users)
+        .values({ email: inv.email, passwordHash: await hashPasswordWeb(parsed.data.password) })
+        .returning();
+    } catch (err) {
+      if (isUniqueViolation(err)) {
+        return c.json({ error: "email_exists", message: "An account already exists for this email. Please sign in or enter your password." }, 409);
+      }
+      return c.json({ error: "accept_failed" }, 500);
+    }
+  } else {
+    // Existing account: require EITHER a matching authenticated session OR valid password verification
+    // so holding an invite URL alone cannot take over another user's account.
+    const activeSess = await getSession(c);
+    const sameSignedInUser = activeSess?.user.email.toLowerCase() === inv.email.toLowerCase();
+    if (!sameSignedInUser) {
+      if (!parsed.data.password) {
+        return c.json(
+          {
+            error: "password_required",
+            message: "An account already exists for this email. Enter your account password (or sign in first) to accept this invite.",
+          },
+          401
+        );
+      }
+      const passwordOk = await verifyPasswordWeb(parsed.data.password, userRow.passwordHash);
+      if (!passwordOk) {
+        return c.json({ error: "invalid_credentials", message: "Incorrect password for the invited account." }, 401);
+      }
+    }
   }
   if (!userRow) return c.json({ error: "accept_failed" }, 500);
+
+  const alreadyMember = (
+    await db
+      .select({ userId: workspaceMembers.userId })
+      .from(workspaceMembers)
+      .where(and(eq(workspaceMembers.workspaceId, inv.workspaceId), eq(workspaceMembers.userId, userRow.id)))
+      .limit(1)
+  )[0];
+  if (!alreadyMember) {
+    const memCnt =
+      (await db.select({ value: count() }).from(workspaceMembers).where(eq(workspaceMembers.workspaceId, inv.workspaceId)))[0]
+        ?.value ?? 0;
+    if (memCnt >= FREE_TIER_QUOTAS.maxMembers) {
+      return c.json({ error: "quota_exceeded", message: `Workspace limit reached (${FREE_TIER_QUOTAS.maxMembers} members).` }, 409);
+    }
+  }
 
   await db
     .insert(workspaceMembers)
@@ -766,7 +845,11 @@ app.post("/api/auth/accept-invite", async (c) => {
 app.get("/api/auth/oauth/github", async (c) => {
   const clientId = c.env.GITHUB_CLIENT_ID;
   const clientSecret = c.env.GITHUB_CLIENT_SECRET;
-  if (!clientId || !clientSecret) {
+  const configured = Boolean(clientId && clientSecret);
+  if (c.req.query("check") === "1") {
+    return c.json({ configured });
+  }
+  if (!configured || !clientId || !clientSecret) {
     return c.json(
       {
         error: "oauth_not_configured",
@@ -1056,30 +1139,35 @@ app.get("/api/services", async (c) => {
   if (!sess) return c.json({ error: "unauthorized" }, 401);
   const db = createDb(c.env.DATABASE_URL);
   const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000);
-  const [svcRows, activeInc, probeRows, recentResults] = await Promise.all([
+  const [svcRows, activeInc] = await Promise.all([
     db.select().from(services).where(eq(services.workspaceId, sess.user.workspaceId)),
     db.select().from(incidents).where(and(eq(incidents.workspaceId, sess.user.workspaceId), inArray(incidents.status, ["open", "acknowledged"]))),
-    db.select({ serviceId: probes.serviceId, enabled: probes.enabled }).from(probes).where(eq(probes.workspaceId, sess.user.workspaceId)),
-    db
-      .select()
-      .from(probeResults)
-      .where(and(eq(probeResults.workspaceId, sess.user.workspaceId), gt(probeResults.checkedAt, since24h)))
-      .orderBy(desc(probeResults.checkedAt))
-      .limit(500)
-      .catch(() => [] as Array<typeof probeResults.$inferSelect>),
   ]);
 
-  const byService = new Map<string, Array<typeof probeResults.$inferSelect>>();
-  for (const r of recentResults) {
-    const arr = byService.get(r.serviceId) ?? [];
-    arr.push(r);
-    byService.set(r.serviceId, arr);
-  }
+  // Query recent checks per service so high-frequency services never starve quieter ones.
+  const perServiceEntries = await Promise.all(
+    svcRows.map(async (s) => {
+      const rows = await db
+        .select()
+        .from(probeResults)
+        .where(
+          and(
+            eq(probeResults.workspaceId, sess.user.workspaceId),
+            eq(probeResults.serviceId, s.id),
+            gt(probeResults.checkedAt, since24h)
+          )
+        )
+        .orderBy(desc(probeResults.checkedAt))
+        .limit(48)
+        .catch(() => [] as Array<typeof probeResults.$inferSelect>);
+      return [s.id, rows] as const;
+    })
+  );
+  const byService = new Map<string, Array<typeof probeResults.$inferSelect>>(perServiceEntries);
 
   return c.json({
     services: svcRows.map((s) => {
       const incCount = activeInc.filter((i) => i.serviceId === s.id).length;
-      const hasEnabledProbe = probeRows.some((p) => p.serviceId === s.id && p.enabled);
       const rows = byService.get(s.id) ?? [];
       const availability =
         rows.length > 0 ? Number((rows.filter((r) => r.ok).length / rows.length).toFixed(4)) : null;
@@ -1101,9 +1189,7 @@ app.get("/api/services", async (c) => {
             ? availability < 0.99
               ? "degraded"
               : "healthy"
-            : hasEnabledProbe
-              ? "no_data"
-              : "no_data";
+            : "no_data";
       return {
         id: s.id,
         name: s.name,
@@ -1137,8 +1223,15 @@ app.post("/api/services", async (c) => {
   const db = createDb(c.env.DATABASE_URL);
   const cnt = (await db.select({ value: count() }).from(services).where(eq(services.workspaceId, sess.user.workspaceId)))[0]?.value ?? 0;
   if (cnt >= FREE_TIER_QUOTAS.maxServices) return c.json({ error: "quota_exceeded", message: `Workspace limit reached (${FREE_TIER_QUOTAS.maxServices} services).` }, 409);
-  const [created] = await db.insert(services).values({ ...parsed.data, workspaceId: sess.user.workspaceId }).returning();
-  return c.json({ service: created }, 201);
+  try {
+    const [created] = await db.insert(services).values({ ...parsed.data, workspaceId: sess.user.workspaceId }).returning();
+    return c.json({ service: created }, 201);
+  } catch (err) {
+    if (isUniqueViolation(err)) {
+      return c.json({ error: "service_exists", message: `Service "${parsed.data.slug}" already exists in ${parsed.data.environment}.` }, 409);
+    }
+    return c.json({ error: "create_failed", message: "Could not create service." }, 500);
+  }
 });
 
 app.delete("/api/services/:id", async (c) => {
@@ -1156,22 +1249,20 @@ app.get("/api/probes", async (c) => {
   const sess = await getSession(c);
   if (!sess) return c.json({ error: "unauthorized" }, 401);
   const db = createDb(c.env.DATABASE_URL);
-  const [probeRows, recentResults] = await Promise.all([
-    db.select().from(probes).where(eq(probes.workspaceId, sess.user.workspaceId)),
-    db
-      .select()
-      .from(probeResults)
-      .where(eq(probeResults.workspaceId, sess.user.workspaceId))
-      .orderBy(desc(probeResults.checkedAt))
-      .limit(500)
-      .catch(() => [] as Array<typeof probeResults.$inferSelect>),
-  ]);
-  const byProbe = new Map<string, Array<typeof probeResults.$inferSelect>>();
-  for (const r of recentResults) {
-    const arr = byProbe.get(r.probeId) ?? [];
-    arr.push(r);
-    byProbe.set(r.probeId, arr);
-  }
+  const probeRows = await db.select().from(probes).where(eq(probes.workspaceId, sess.user.workspaceId));
+  const perProbeEntries = await Promise.all(
+    probeRows.map(async (p) => {
+      const rows = await db
+        .select()
+        .from(probeResults)
+        .where(and(eq(probeResults.workspaceId, sess.user.workspaceId), eq(probeResults.probeId, p.id)))
+        .orderBy(desc(probeResults.checkedAt))
+        .limit(16)
+        .catch(() => [] as Array<typeof probeResults.$inferSelect>);
+      return [p.id, rows] as const;
+    })
+  );
+  const byProbe = new Map<string, Array<typeof probeResults.$inferSelect>>(perProbeEntries);
   return c.json({
     probes: probeRows.map((p) => {
       const rows = byProbe.get(p.id) ?? [];
@@ -1489,7 +1580,7 @@ app.get("/api/logs", async (c) => {
   const rawLimit = Number(c.req.query("limit") ?? 100);
   const limit = Number.isFinite(rawLimit) ? Math.min(500, Math.max(1, Math.floor(rawLimit))) : 100;
   const rawCursor = c.req.query("cursor");
-  const validCursor = rawCursor && /^\d+$/.test(rawCursor) ? rawCursor : null;
+  const validCursor = rawCursor && /^[1-9]\d{9,19}$/.test(rawCursor) ? rawCursor : null;
   const endNs = validCursor ? (BigInt(validCursor) - 1n).toString() : (BigInt(Math.floor(toMs)) * 1_000_000n).toString();
   const startNs = (BigInt(Math.floor(fromMs)) * 1_000_000n).toString();
   const rawService = c.req.query("service");
@@ -1586,8 +1677,12 @@ app.delete("/api/api-keys/:id", async (c) => {
   const id = c.req.param("id");
   if (!isUuid(id)) return c.json({ error: "invalid_id" }, 400);
   const db = createDb(c.env.DATABASE_URL);
-  await db.update(apiKeys).set({ revokedAt: new Date() }).where(and(eq(apiKeys.id, id), eq(apiKeys.workspaceId, sess.user.workspaceId)));
-  return c.json({ ok: true });
+  const [revoked] = await db
+    .update(apiKeys)
+    .set({ revokedAt: new Date() })
+    .where(and(eq(apiKeys.id, id), eq(apiKeys.workspaceId, sess.user.workspaceId)))
+    .returning({ id: apiKeys.id });
+  return revoked ? c.json({ ok: true }) : c.json({ error: "not_found" }, 404);
 });
 
 app.get("/api/alert-rules", async (c) => {
@@ -1608,7 +1703,7 @@ app.post("/api/alert-rules", async (c) => {
     operator: AlertOperatorSchema,
     threshold: z.number().finite(),
     severity: AlertSeveritySchema,
-    windowSeconds: z.number().int().min(30).max(3600).default(60),
+    windowSeconds: z.number().int().min(60).max(3600).default(60),
     forDurationSeconds: z.number().int().min(0).max(1800).default(0),
     resolveForDurationSeconds: z.number().int().min(0).max(1800).default(60),
   }).safeParse(await c.req.json().catch(() => null));
@@ -2083,7 +2178,7 @@ app.get("/api/public/status/:slug", async (c) => {
   if (!ws) return c.json({ error: "not_found" }, 404);
 
   const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000);
-  const [svcRows, incRows, resultRows] = await Promise.all([
+  const [svcRows, incRows] = await Promise.all([
     db
       .select({ id: services.id, name: services.name, slug: services.slug, environment: services.environment })
       .from(services)
@@ -2101,28 +2196,34 @@ app.get("/api/public/status/:slug", async (c) => {
       .where(eq(incidents.workspaceId, ws.id))
       .orderBy(desc(incidents.startedAt))
       .limit(15),
-    db
-      .select({
-        serviceId: probeResults.serviceId,
-        ok: probeResults.ok,
-        statusCode: probeResults.statusCode,
-        durationMs: probeResults.durationMs,
-        region: probeResults.region,
-        checkedAt: probeResults.checkedAt,
-      })
-      .from(probeResults)
-      .where(and(eq(probeResults.workspaceId, ws.id), gt(probeResults.checkedAt, since24h)))
-      .orderBy(desc(probeResults.checkedAt))
-      .limit(600)
-      .catch(() => []),
   ]);
 
-  const bySvc = new Map<string, typeof resultRows>();
-  for (const r of resultRows) {
-    const arr = bySvc.get(r.serviceId) ?? [];
-    arr.push(r);
-    bySvc.set(r.serviceId, arr);
-  }
+  const perSvcEntries = await Promise.all(
+    svcRows.map(async (s) => {
+      const rows = await db
+        .select({
+          serviceId: probeResults.serviceId,
+          ok: probeResults.ok,
+          statusCode: probeResults.statusCode,
+          durationMs: probeResults.durationMs,
+          region: probeResults.region,
+          checkedAt: probeResults.checkedAt,
+        })
+        .from(probeResults)
+        .where(
+          and(
+            eq(probeResults.workspaceId, ws.id),
+            eq(probeResults.serviceId, s.id),
+            gt(probeResults.checkedAt, since24h)
+          )
+        )
+        .orderBy(desc(probeResults.checkedAt))
+        .limit(60)
+        .catch(() => []);
+      return [s.id, rows] as const;
+    })
+  );
+  const bySvc = new Map(perSvcEntries);
 
   const serviceList = svcRows.map((s) => {
     const rows = bySvc.get(s.id) ?? [];

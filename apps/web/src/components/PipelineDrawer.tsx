@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import type { PipelineHealth } from "@stratapulse/contracts";
 
 interface PipelineDrawerProps {
@@ -20,6 +21,16 @@ function MetricRow({ label, value, warn }: { label: string; value: string; warn?
 }
 
 export function PipelineDrawer({ open, health, onClose }: PipelineDrawerProps) {
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const hasFaults = (health?.activeFaults.length ?? 0) > 0;
+
+  useEffect(() => {
+    if (!open || !hasFaults) return;
+    setNowMs(Date.now());
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [open, hasFaults]);
+
   return (
     <div
       role="dialog"
@@ -108,7 +119,7 @@ export function PipelineDrawer({ open, health, onClose }: PipelineDrawerProps) {
                   {health.activeFaults.map((f) => {
                     const secLeft = Math.max(
                       0,
-                      Math.round((new Date(f.expiresAt).getTime() - Date.now()) / 1000)
+                      Math.round((new Date(f.expiresAt).getTime() - nowMs) / 1000)
                     );
                     return (
                       <li key={`${f.region}-${f.expiresAt}`}>

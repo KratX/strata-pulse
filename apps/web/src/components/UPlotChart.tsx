@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import uPlot from "uplot";
 
 export interface UPlotSeriesConfig {
@@ -9,6 +9,8 @@ export interface UPlotSeriesConfig {
   fill?: string;
   width?: number;
   dash?: number[];
+  scale?: "y" | "y1";
+  unit?: string;
 }
 
 interface UPlotChartProps {
@@ -17,6 +19,7 @@ interface UPlotChartProps {
   series: UPlotSeriesConfig[];
   height?: number;
   yUnit?: string;
+  y1Unit?: string;
   emptyLabel?: string;
   syncKey?: string;
 }
@@ -30,6 +33,7 @@ export function UPlotChart({
   series,
   height = 200,
   yUnit = "",
+  y1Unit = "",
   emptyLabel = "No data in selected window",
   syncKey,
 }: UPlotChartProps) {
@@ -37,8 +41,11 @@ export function UPlotChart({
   const plotRef = useRef<uPlot | null>(null);
   const rafRef = useRef<number | null>(null);
   const latestDataRef = useRef<uPlot.AlignedData>(data);
+  const zoomedRef = useRef(false);
+  const [isZoomed, setIsZoomed] = useState(false);
 
   const hasPoints = Array.isArray(data[0]) && data[0].length > 0;
+  const hasY1 = series.some((s) => s.scale === "y1");
 
   useEffect(() => {
     latestDataRef.current = data;
@@ -46,7 +53,8 @@ export function UPlotChart({
     if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
     rafRef.current = requestAnimationFrame(() => {
       if (plotRef.current) {
-        plotRef.current.setData(latestDataRef.current, true);
+        // Preserve the user's zoomed X range during live SSE ticks.
+        plotRef.current.setData(latestDataRef.current, !zoomedRef.current);
       }
       rafRef.current = null;
     });
@@ -64,6 +72,16 @@ export function UPlotChart({
       cursor: {
         drag: { x: true, y: false },
         ...(syncKey ? { sync: { key: syncKey } } : {}),
+      },
+      hooks: {
+        setSelect: [
+          (u) => {
+            if (u.select.width > 4) {
+              zoomedRef.current = true;
+              setIsZoomed(true);
+            }
+          },
+        ],
       },
       scales: {
         x: {
@@ -87,6 +105,21 @@ export function UPlotChart({
             return [min, max];
           },
         },
+        ...(hasY1
+          ? {
+              y1: {
+                range: (_u: uPlot, min: number | null, max: number | null) => {
+                  if (min == null || max == null || !Number.isFinite(min) || !Number.isFinite(max)) {
+                    return [0, 5] as [number, number];
+                  }
+                  if (min === max) {
+                    return [0, Math.max(1, max * 2)] as [number, number];
+                  }
+                  return [0, max * 1.15] as [number, number];
+                },
+              },
+            }
+          : {}),
       },
       axes: [
         {
@@ -103,6 +136,21 @@ export function UPlotChart({
           font: "11px ui-monospace, monospace",
           values: (_u, vals) => vals.map((v) => (v == null ? "" : `${formatNum(v)}${yUnit}`)),
         },
+        ...(hasY1
+          ? [
+              {
+                scale: "y1",
+                side: 1 as const,
+                stroke: "#fb7185",
+                size: 46,
+                grid: { show: false },
+                ticks: { stroke: "rgba(251,113,133,0.25)" },
+                font: "10px ui-monospace, monospace",
+                values: (_u: uPlot, vals: Array<number | null>) =>
+                  vals.map((v) => (v == null ? "" : `${formatNum(v)}${y1Unit}`)),
+              },
+            ]
+          : []),
       ],
       series: [
         { label: "Time" },
@@ -112,8 +160,9 @@ export function UPlotChart({
           fill: s.fill,
           width: s.width ?? 2,
           dash: s.dash,
+          scale: s.scale ?? "y",
           value: (_u: uPlot, v: number | null) =>
-            v == null ? "—" : `${formatNum(v)}${yUnit}`,
+            v == null ? "—" : `${formatNum(v)}${s.unit ?? (s.scale === "y1" ? y1Unit : yUnit)}`,
         })),
       ],
     };
@@ -137,12 +186,28 @@ export function UPlotChart({
       instance.destroy();
       plotRef.current = null;
     };
-  }, [height, yUnit, series, syncKey]);
+  }, [height, yUnit, y1Unit, hasY1, series, syncKey]);
+
+  function resetZoom() {
+    zoomedRef.current = false;
+    setIsZoomed(false);
+    plotRef.current?.setData(latestDataRef.current, true);
+  }
 
   return (
     <div className="relative w-full min-w-0 overflow-hidden">
+      {isZoomed ? (
+        <button
+          type="button"
+          onClick={resetZoom}
+          className="absolute right-2 top-1 z-10 rounded border border-[var(--hairline-strong)] bg-[var(--surface-raised)]/95 px-2 py-0.5 font-mono text-[10px] text-[var(--ink-muted)] hover:text-[var(--ink)]"
+        >
+          Reset zoom
+        </button>
+      ) : null}
       <div
         ref={containerRef}
+        onDoubleClick={resetZoom}
         className={hasPoints ? "w-full min-w-0 overflow-hidden" : "w-full min-w-0 overflow-hidden opacity-25"}
       />
       {!hasPoints ? (

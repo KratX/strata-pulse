@@ -11,8 +11,20 @@ export type ConsoleCommandDetail =
   | { type: "open_pipeline" }
   | { type: "filter_service"; slug: string };
 
+let pendingConsoleCommand: ConsoleCommandDetail | null = null;
+
+export function consumePendingConsoleCommand(): ConsoleCommandDetail | null {
+  const cmd = pendingConsoleCommand;
+  pendingConsoleCommand = null;
+  return cmd;
+}
+
 export function dispatchConsoleCommand(detail: ConsoleCommandDetail): void {
-  window.dispatchEvent(new CustomEvent<ConsoleCommandDetail>("stratapulse:command", { detail }));
+  if (typeof window !== "undefined" && window.location.pathname === "/app") {
+    window.dispatchEvent(new CustomEvent<ConsoleCommandDetail>("stratapulse:command", { detail }));
+  } else {
+    pendingConsoleCommand = detail;
+  }
 }
 
 interface CommandItem {
@@ -49,8 +61,8 @@ export function CommandPalette({ open, onClose, onSignOut }: CommandPaletteProps
         group: "Console",
         hint: "Space",
         action: () => {
+          dispatchConsoleCommand({ type: "toggle_pause" });
           router.push("/app");
-          window.setTimeout(() => dispatchConsoleCommand({ type: "toggle_pause" }), 60);
         },
       },
       {
@@ -59,8 +71,8 @@ export function CommandPalette({ open, onClose, onSignOut }: CommandPaletteProps
         group: "Console",
         hint: "Health",
         action: () => {
+          dispatchConsoleCommand({ type: "open_pipeline" });
           router.push("/app");
-          window.setTimeout(() => dispatchConsoleCommand({ type: "open_pipeline" }), 60);
         },
       },
       ...TIME_RANGES.map((r) => ({
@@ -69,8 +81,8 @@ export function CommandPalette({ open, onClose, onSignOut }: CommandPaletteProps
         group: "Time range",
         hint: r,
         action: () => {
+          dispatchConsoleCommand({ type: "set_range", value: r });
           router.push("/app");
-          window.setTimeout(() => dispatchConsoleCommand({ type: "set_range", value: r }), 60);
         },
       })),
     ];
@@ -83,8 +95,8 @@ export function CommandPalette({ open, onClose, onSignOut }: CommandPaletteProps
         group: "Services",
         hint: svc.slug,
         action: () => {
+          dispatchConsoleCommand({ type: "filter_service", slug: svc.slug });
           router.push("/app");
-          window.setTimeout(() => dispatchConsoleCommand({ type: "filter_service", slug: svc.slug }), 60);
         },
       });
     }

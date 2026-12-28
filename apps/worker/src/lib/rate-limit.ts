@@ -67,6 +67,14 @@ export function checkEdgeRateLimit(
 }
 
 export function getClientIp(header: (name: string) => string | undefined): string {
+  // When traffic arrives via Vercel's rewrite proxy, cf-connecting-ip is Vercel's egress IP;
+  // prefer Vercel's real visitor IP header when present, otherwise use Cloudflare's cf-connecting-ip.
+  if (header("x-vercel-id") || header("x-vercel-forwarded-for")) {
+    const vff = header("x-vercel-forwarded-for")?.split(",")[0]?.trim();
+    if (vff) return vff;
+    const xri = header("x-real-ip")?.trim();
+    if (xri) return xri;
+  }
   const cf = header("cf-connecting-ip")?.trim();
   if (cf) return cf;
   const xff = header("x-forwarded-for")?.split(",")[0]?.trim();

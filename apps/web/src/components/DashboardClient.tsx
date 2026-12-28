@@ -17,7 +17,7 @@ import {
 } from "@stratapulse/contracts";
 import { useWorkspaceSession } from "./AppShell";
 import { workspaceCache } from "@/lib/workspace-cache";
-import type { ConsoleCommandDetail } from "./CommandPalette";
+import { consumePendingConsoleCommand, type ConsoleCommandDetail } from "./CommandPalette";
 import { useToast } from "./ToastProvider";
 import { UptimeBars } from "./UptimeBars";
 import { UPlotChart, type UPlotSeriesConfig } from "./UPlotChart";
@@ -32,8 +32,8 @@ const LATENCY_SERIES: UPlotSeriesConfig[] = [
 ];
 
 const THROUGHPUT_SERIES: UPlotSeriesConfig[] = [
-  { label: "req/s", stroke: "#34d399", fill: "rgba(52,211,153,0.08)", width: 2 },
-  { label: "err %", stroke: "#fb7185", width: 2 },
+  { label: "req/s", stroke: "#34d399", fill: "rgba(52,211,153,0.08)", width: 2, scale: "y" },
+  { label: "err %", stroke: "#fb7185", width: 2, scale: "y1", unit: "%" },
 ];
 
 interface Point {
@@ -57,7 +57,7 @@ function alignSeries(...seriesList: Point[][]): uPlot.AlignedData {
 }
 
 export function DashboardClient() {
-  const { user } = useWorkspaceSession();
+  const { user, refreshUser } = useWorkspaceSession();
   const { showToast } = useToast();
   const cached = workspaceCache.console;
 
@@ -112,6 +112,9 @@ export function DashboardClient() {
   const lastCursorNsRef = useRef<string | null>(null);
   const seenEventIdsRef = useRef<Set<string>>(new Set());
   const urlInitializedRef = useRef(false);
+  const fetchSeqRef = useRef(0);
+  const fetchAbortRef = useRef<AbortController | null>(null);
+  const drilldownWindowRef = useRef<{ from: string; to: string; service?: string; region?: Region | null } | null>(null);
 
   // Initialize filters from URL once
   useEffect(() => {
@@ -162,11 +165,9 @@ export function DashboardClient() {
     return () => window.removeEventListener("keydown", onKey);
   }, [user]);
 
-  // Listen to Command Palette (Cmd+K / Ctrl+K) actions
+  // Listen to Command Palette (Cmd+K / Ctrl+K) actions, including queued cross-route actions
   useEffect(() => {
-    const onCommand = (evt: Event) => {
-      const detail = (evt as CustomEvent<ConsoleCommandDetail>).detail;
-      if (!detail) return;
+    const applyCommand = (detail: ConsoleCommandDetail) => {
       if (detail.type === "set_range") {
         setRange(detail.value);
         showToast(`Time range set to Last ${detail.value}`, "info");
@@ -181,6 +182,12 @@ export function DashboardClient() {
         setServiceSlug(detail.slug);
         showToast(`Filtered to ${detail.slug}`, "info");
       }
+    };
+    const pending = consumePendingConsoleCommand();
+    if (pending) applyCommand(pending);
+    const onCommand = (evt: Event) => {
+      const detail = (evt as CustomEvent<ConsoleCommandDetail>).detail;
+      if (detail) applyCommand(detail);
     };
     window.addEventListener("stratapulse:command", onCommand);
     return () => window.removeEventListener("stratapulse:command", onCommand);
@@ -207,20 +214,26 @@ export function DashboardClient() {
 
   const fetchSnapshots = useCallback(async () => {
     if (!user) return;
+    fetchAbortRef.current?.abort();
+    const controller = new AbortController();
+    fetchAbortRef.current = controller;
+    const seq = ++fetchSeqRef.current;
+
     const qs = new URLSearchParams({ env: environment, range });
     if (region) qs.set("region", region);
     if (serviceSlug) qs.set("service", serviceSlug);
 
     try {
       const [svcRes, incRes, latRes, thrRes, logRes] = await Promise.all([
-        fetch("/api/services", { credentials: "include" }),
-        fetch("/api/incidents?limit=25", { credentials: "include" }),
-        fetch(`/api/metrics/latency?${qs.toString()}`, { credentials: "include" }),
-        fetch(`/api/metrics/throughput?${qs.toString()}`, { credentials: "include" }),
+        fetch("/api/services", { credentials: "include", signal: controller.signal }),
+        fetch("/api/incidents?limit=25", { credentials: "include", signal: controller.signal }),
+        fetch(`/api/metrics/latency?${qs.toString()}`, { credentials: "include", signal: controller.signal }),
+        fetch(`/api/metrics/throughput?${qs.toString()}`, { credentials: "include", signal: controller.signal }),
         pausedRef.current
           ? Promise.resolve(null)
-          : fetch(`/api/logs?${qs.toString()}&limit=100`, { credentials: "include" }),
+          : fetch(`/api/logs?${qs.toString()}&limit=100`, { credentials: "include", signal: controller.signal }),
       ]);
+      if (seq !== fetchSeqRef.current) return;
 
       if (svcRes.ok) {
         const d = (await svcRes.json()) as { services: ServiceSummary[] };
@@ -270,7 +283,8 @@ export function DashboardClient() {
           setLokiUnavailable(true);
         }
       }
-    } catch {
+    } catch (err) {
+      if ((err as { name?: string })?.name === "AbortError" || seq !== fetchSeqRef.current) return;
       setServicesError("Could not reach the API.");
       setServicesLoaded(true);
     }
@@ -419,10 +433,27 @@ export function DashboardClient() {
           retryTimer = window.setTimeout(connect, 5_000);
           return;
         }
-        setStreamStatus("reconnecting");
-        const delayMs = Math.min(15_000, 1000 * Math.pow(2, attempt));
-        attempt += 1;
-        retryTimer = window.setTimeout(connect, delayMs);
+        // Check whether the session expired so we stop looping on HTTP 401.
+        void fetch("/api/auth/me", { credentials: "include" })
+          .then((res) => {
+            if (cancelled) return;
+            if (res.status === 401) {
+              cancelled = true;
+              void refreshUser();
+              return;
+            }
+            setStreamStatus("reconnecting");
+            const delayMs = Math.min(15_000, 1000 * Math.pow(2, attempt));
+            attempt += 1;
+            retryTimer = window.setTimeout(connect, delayMs);
+          })
+          .catch(() => {
+            if (cancelled) return;
+            setStreamStatus("reconnecting");
+            const delayMs = Math.min(15_000, 1000 * Math.pow(2, attempt));
+            attempt += 1;
+            retryTimer = window.setTimeout(connect, delayMs);
+          });
       };
     };
 
@@ -432,7 +463,7 @@ export function DashboardClient() {
       if (retryTimer !== null) window.clearTimeout(retryTimer);
       es?.close();
     };
-  }, [user, environment, range, region, serviceSlug, severityFilter]);
+  }, [user, refreshUser, environment, range, region, serviceSlug, severityFilter]);
 
   const handleDrilldown = useCallback(
     async (opts: { title: string; service?: string; region?: Region | null; centerIso: string }) => {
@@ -442,19 +473,22 @@ export function DashboardClient() {
       const centerMs = new Date(opts.centerIso).getTime();
       const from = new Date(centerMs - 2 * 60 * 1000).toISOString();
       const to = new Date(centerMs + 2 * 60 * 1000).toISOString();
+      drilldownWindowRef.current = { from, to, service: opts.service, region: opts.region };
       const qs = new URLSearchParams({ env: environment, from, to, limit: "150" });
       if (opts.service) qs.set("service", opts.service);
       if (opts.region) qs.set("region", opts.region);
       const res = await fetch(`/api/logs?${qs.toString()}`, { credentials: "include" });
       if (res.ok) {
-        const d = (await res.json()) as { logs: LogEntry[] };
+        const d = (await res.json()) as { logs: LogEntry[]; nextCursor?: string | null };
         setLogs(d.logs);
+        setNextLogCursor(d.nextCursor ?? null);
       }
     },
     [environment]
   );
 
   const handleResumeLive = useCallback(() => {
+    drilldownWindowRef.current = null;
     setPaused(false);
     setNewWhilePaused(0);
     setDrilldownBanner(null);
@@ -465,9 +499,18 @@ export function DashboardClient() {
     if (!nextLogCursor || loadingMoreLogs) return;
     setLoadingMoreLogs(true);
     try {
-      const qs = new URLSearchParams({ env: environment, range, limit: "100", cursor: nextLogCursor });
-      if (region) qs.set("region", region);
-      if (serviceSlug) qs.set("service", serviceSlug);
+      const dd = drilldownWindowRef.current;
+      const qs = new URLSearchParams({ env: environment, limit: "100", cursor: nextLogCursor });
+      if (dd) {
+        qs.set("from", dd.from);
+        qs.set("to", dd.to);
+        if (dd.service) qs.set("service", dd.service);
+        if (dd.region) qs.set("region", dd.region);
+      } else {
+        qs.set("range", range);
+        if (region) qs.set("region", region);
+        if (serviceSlug) qs.set("service", serviceSlug);
+      }
       if (severityFilter) qs.set("severity", severityFilter);
       const res = await fetch(`/api/logs?${qs.toString()}`, { credentials: "include" });
       if (res.ok) {
@@ -898,7 +941,7 @@ export function DashboardClient() {
               {rps.length} pts buffered
             </span>
           </div>
-          <UPlotChart data={throughputData} series={THROUGHPUT_SERIES} height={268} syncKey="stratapulse-charts" />
+          <UPlotChart data={throughputData} series={THROUGHPUT_SERIES} y1Unit="%" height={268} syncKey="stratapulse-charts" />
         </div>
       </section>
 
