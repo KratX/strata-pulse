@@ -113,8 +113,19 @@ export function CommandPalette({ open, onClose, onSignOut }: CommandPaletteProps
     if (!open) return;
     setQuery("");
     const timer = window.setTimeout(() => inputRef.current?.focus(), 20);
-    return () => window.clearTimeout(timer);
-  }, [open]);
+    const onGlobalKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onGlobalKey, true);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("keydown", onGlobalKey, true);
+    };
+  }, [open, onClose]);
 
   if (!open) return null;
 

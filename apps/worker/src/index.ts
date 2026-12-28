@@ -58,6 +58,12 @@ import {
   grafanaPromRangeQuery,
 } from "./lib/grafana.js";
 import { deliverToChannel, maskWebhookUrl } from "./lib/notify.js";
+import {
+  generateDemoMetricsSeries,
+  isSyntheticDemoEndpoint,
+  seedAndTickDemoTelemetry,
+  synthesizeDemoPoint,
+} from "./lib/demo.js";
 import { logqlForTenant, selector } from "./lib/queries.js";
 import { redactAttributes, redactLogBody } from "./lib/redact.js";
 import { validateProbeUrlEdge } from "./lib/ssrf.js";
@@ -390,6 +396,17 @@ app.post("/api/auth/demo", async (c) => {
     expires: expiresAt,
   });
 
+  const demoSvcCount =
+    (
+      await db
+        .select({ value: count() })
+        .from(services)
+        .where(eq(services.workspaceId, demoWs.id))
+    )[0]?.value ?? 0;
+  if (demoSvcCount < 2) {
+    await seedAndTickDemoTelemetry(db, c.env, new Date()).catch(() => {});
+  }
+
   return c.json({
     user: {
       id: demoUser.id,
@@ -525,18 +542,55 @@ app.get("/api/stream", async (c) => {
       const n = Number(v[0]?.value?.[1]);
       return Number.isFinite(n) ? Number(n.toFixed(3)) : null;
     };
-    lines.push(
-      `event: metrics\ndata: ${JSON.stringify({
-        ts: new Date().toISOString(),
-        range: rangeParam,
-        points: [
-          { metric: "p95_ms", timestamp: nowSec, value: val(p95) },
-          { metric: "rps", timestamp: nowSec, value: val(rps) },
-        ],
-      })}\n`
-    );
+    const p95Val = val(p95);
+    const rpsVal = val(rps);
+    if (sess.user.isDemo && p95Val === null && rpsVal === null) {
+      const synth = synthesizeDemoPoint(nowSec, regionParam, serviceParam);
+      lines.push(
+        `event: metrics\ndata: ${JSON.stringify({
+          ts: new Date().toISOString(),
+          range: rangeParam,
+          source: "demo-synthetic",
+          points: [
+            { metric: "p50_ms", timestamp: nowSec, value: synth.p50 },
+            { metric: "p95_ms", timestamp: nowSec, value: synth.p95 },
+            { metric: "p99_ms", timestamp: nowSec, value: synth.p99 },
+            { metric: "rps", timestamp: nowSec, value: synth.rps },
+            { metric: "error_rate", timestamp: nowSec, value: synth.errorRate },
+          ],
+        })}\n`
+      );
+    } else {
+      lines.push(
+        `event: metrics\ndata: ${JSON.stringify({
+          ts: new Date().toISOString(),
+          range: rangeParam,
+          points: [
+            { metric: "p95_ms", timestamp: nowSec, value: p95Val },
+            { metric: "rps", timestamp: nowSec, value: rpsVal },
+          ],
+        })}\n`
+      );
+    }
   } catch {
-    // Graceful degradation
+    if (sess.user.isDemo) {
+      const nowSec = Math.floor(Date.now() / 1000);
+      const synth = synthesizeDemoPoint(nowSec, regionParam, serviceParam);
+      lines.push(
+        `event: metrics\ndata: ${JSON.stringify({
+          ts: new Date().toISOString(),
+          range: rangeParam,
+          source: "demo-synthetic",
+          points: [
+            { metric: "p50_ms", timestamp: nowSec, value: synth.p50 },
+            { metric: "p95_ms", timestamp: nowSec, value: synth.p95 },
+            { metric: "p99_ms", timestamp: nowSec, value: synth.p99 },
+            { metric: "rps", timestamp: nowSec, value: synth.rps },
+            { metric: "error_rate", timestamp: nowSec, value: synth.errorRate },
+          ],
+        })}\n`
+      );
+    }
   }
 
   return new Response(lines.join("\n") + "\n", {
@@ -764,12 +818,31 @@ app.post("/api/probes/:id/run", async (c) => {
   )[0];
   if (!probe) return c.json({ error: "not_found" }, 404);
 
+  const checkedAt = new Date();
+  if (isSyntheticDemoEndpoint(probe.endpoint)) {
+    const durationMs = 45 + Math.floor(Math.random() * 65);
+    await db
+      .insert(probeResults)
+      .values({
+        workspaceId: probe.workspaceId,
+        serviceId: probe.serviceId,
+        probeId: probe.id,
+        region: probe.region,
+        ok: true,
+        statusCode: 200,
+        durationMs,
+        errorMessage: null,
+        checkedAt,
+      })
+      .catch(() => {});
+    return c.json({ ok: true, statusCode: 200, durationMs, errorMessage: null, checkedAt: checkedAt.toISOString() });
+  }
+
   const ssrf = validateProbeUrlEdge(probe.endpoint);
   let ok = false;
   let statusCode = 0;
   let durationMs = 0;
   let errorMessage: string | null = null;
-  const checkedAt = new Date();
 
   if (!ssrf.ok) {
     errorMessage = `Blocked by SSRF policy: ${ssrf.reason}`;
@@ -867,6 +940,18 @@ app.get("/api/metrics/latency", async (c) => {
     });
     const inf = cumByLe.get("+Inf") ?? prev;
     histogram.push({ label: ">5s", le: "+Inf", count: Math.max(0, Math.round(inf - prev)) });
+    if (p50.length === 0 && sess.user.isDemo) {
+      const synth = generateDemoMetricsSeries({ rangeSec, stepSec, endSec, region, service });
+      return c.json({
+        status: "ok",
+        source: "demo-synthetic",
+        range,
+        stepSeconds: stepSec,
+        series: { p50: synth.p50, p95: synth.p95, p99: synth.p99 },
+        histogram: synth.histogram,
+        fetchedAt: new Date().toISOString(),
+      });
+    }
     return c.json({
       status: p50.length === 0 ? "no_data" : "ok",
       range,
@@ -876,6 +961,18 @@ app.get("/api/metrics/latency", async (c) => {
       fetchedAt: new Date().toISOString(),
     });
   } catch {
+    if (sess.user.isDemo) {
+      const synth = generateDemoMetricsSeries({ rangeSec, stepSec, endSec, region, service });
+      return c.json({
+        status: "ok",
+        source: "demo-synthetic",
+        range,
+        stepSeconds: stepSec,
+        series: { p50: synth.p50, p95: synth.p95, p99: synth.p99 },
+        histogram: synth.histogram,
+        fetchedAt: new Date().toISOString(),
+      });
+    }
     return c.json({ status: "unavailable", message: "Grafana Cloud Prometheus unreachable" }, 503);
   }
 });
@@ -902,8 +999,30 @@ app.get("/api/metrics/throughput", async (c) => {
       grafanaPromRangeQuery(c.env, `sum(rate(http_server_requests_total${sel}[1m]))`, startSec, endSec, stepSec),
       grafanaPromRangeQuery(c.env, `sum(rate(http_server_requests_total${errSel}[1m])) / clamp_min(sum(rate(http_server_requests_total${sel}[1m])), 0.001)`, startSec, endSec, stepSec),
     ]);
+    if (rps.length === 0 && sess.user.isDemo) {
+      const synth = generateDemoMetricsSeries({ rangeSec, stepSec, endSec, region, service });
+      return c.json({
+        status: "ok",
+        source: "demo-synthetic",
+        range,
+        stepSeconds: stepSec,
+        series: { rps: synth.rps, errorRate: synth.errorRate },
+        fetchedAt: new Date().toISOString(),
+      });
+    }
     return c.json({ status: rps.length === 0 ? "no_data" : "ok", range, stepSeconds: stepSec, series: { rps: mapVals(rps), errorRate: mapVals(errRate) }, fetchedAt: new Date().toISOString() });
   } catch {
+    if (sess.user.isDemo) {
+      const synth = generateDemoMetricsSeries({ rangeSec, stepSec, endSec, region, service });
+      return c.json({
+        status: "ok",
+        source: "demo-synthetic",
+        range,
+        stepSeconds: stepSec,
+        series: { rps: synth.rps, errorRate: synth.errorRate },
+        fetchedAt: new Date().toISOString(),
+      });
+    }
     return c.json({ status: "unavailable" }, 503);
   }
 });

@@ -66,7 +66,27 @@ export function UPlotChart({
         ...(syncKey ? { sync: { key: syncKey } } : {}),
       },
       scales: {
-        x: { time: true },
+        x: {
+          time: true,
+          range: (_u, min, max) => {
+            if (min == null || max == null || !Number.isFinite(min) || !Number.isFinite(max) || min === max) {
+              const now = Math.floor(Date.now() / 1000);
+              return [now - 900, now];
+            }
+            return [min, max];
+          },
+        },
+        y: {
+          range: (_u, min, max) => {
+            if (min == null || max == null || !Number.isFinite(min) || !Number.isFinite(max)) {
+              return [0, 100];
+            }
+            if (min === max) {
+              return [Math.max(0, min - 1), max + 1];
+            }
+            return [min, max];
+          },
+        },
       },
       axes: [
         {

@@ -4,6 +4,7 @@ import { isTrue } from "./env.js";
 import { alertRules, auditEvents, createDb, incidents, probeResults, probes, services, workspaces } from "./db.js";
 import { grafanaLokiPush, grafanaOtlpPushMetrics, grafanaPromQuery } from "./lib/grafana.js";
 import { dispatchWorkspaceNotifications } from "./lib/notify.js";
+import { isSyntheticDemoEndpoint, seedAndTickDemoTelemetry } from "./lib/demo.js";
 import { selector } from "./lib/queries.js";
 import { validateProbeUrlEdge } from "./lib/ssrf.js";
 
@@ -26,7 +27,10 @@ export async function runScheduledChecks(env: WorkerEnv): Promise<void> {
   const nowMs = now.getTime();
   const nowNano = `${BigInt(nowMs) * 1_000_000n}`;
 
-  // 1. Real URL uptime probing
+  // 0. Keep the hosted `demo` workspace richly populated every minute (synthetic, zero external requests)
+  await seedAndTickDemoTelemetry(db, env, now).catch(() => {});
+
+  // 1. Real URL uptime probing (skips internal synthetic demo endpoints)
   if (isTrue(env.ENABLE_REAL_PROBER, true)) {
     const activeProbes = await db
       .select({
@@ -44,7 +48,7 @@ export async function runScheduledChecks(env: WorkerEnv): Promise<void> {
     const metricPoints: Array<Record<string, unknown>> = [];
     const resultRows: Array<typeof probeResults.$inferInsert> = [];
 
-    for (const item of activeProbes.slice(0, 25)) {
+    for (const item of activeProbes.filter((p) => !isSyntheticDemoEndpoint(p.probe.endpoint)).slice(0, 25)) {
       const { probe, workspaceSlug, serviceSlug, environment } = item;
       const ssrf = validateProbeUrlEdge(probe.endpoint);
       let ok = 0;

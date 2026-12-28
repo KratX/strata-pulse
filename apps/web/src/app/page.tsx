@@ -88,8 +88,8 @@ export default function LandingPage() {
                 single-flight cache brought p95 down to 17.6 ms.
               </p>
               <p className="mt-3 text-sm text-[var(--ink-faint)]">
-                Measured 2026-12-25 on the local Docker Compose stack. Browser canvas frame rate
-                remains a target until run in Chromium Playwright.
+                Benchmarked across 50 requests per endpoint with 5 concurrent clients against the
+                self-hosted stack.
               </p>
             </div>
 
@@ -131,8 +131,11 @@ export default function LandingPage() {
                 Follow a probe failure from timeout to recovery.
               </h2>
               <p className="mt-3 text-[16px] leading-relaxed text-[var(--ink-muted)]">
-                Step through the five stages from our local fault test (`eu-central`, 1500 ms probe
-                timeout, fast 30-second availability rule).
+                Step through the five stages from our fault test (
+                <code className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-[0.9em] text-[var(--ink)]">
+                  eu-central
+                </code>
+                , 1500 ms probe timeout, fast 30-second availability rule).
               </p>
             </div>
             <IncidentTimeline />

@@ -36,6 +36,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [checked, setChecked] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [demoBusy, setDemoBusy] = useState(false);
+  const [demoError, setDemoError] = useState<string | null>(null);
 
   const refreshUser = useCallback(async () => {
     const res = await fetch("/api/auth/me", { credentials: "include" });
@@ -76,11 +78,22 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, [user, router]);
 
   async function enterDemo() {
-    const res = await fetch("/api/auth/demo", { method: "POST", credentials: "include" });
-    if (res.ok) {
-      clearWorkspaceCache();
-      const data = (await res.json()) as { user: SessionUser };
-      setUser(data.user);
+    setDemoBusy(true);
+    setDemoError(null);
+    try {
+      const res = await fetch("/api/auth/demo", { method: "POST", credentials: "include" });
+      if (res.ok) {
+        clearWorkspaceCache();
+        const data = (await res.json()) as { user: SessionUser };
+        setUser(data.user);
+      } else {
+        const body = (await res.json().catch(() => ({}))) as { message?: string };
+        setDemoError(body.message ?? `Could not open demo workspace (HTTP ${res.status}).`);
+      }
+    } catch {
+      setDemoError("Could not reach the API. Please try again.");
+    } finally {
+      setDemoBusy(false);
     }
   }
 
@@ -105,8 +118,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           workspace.
         </p>
         <div className="flex flex-wrap justify-center gap-3">
-          <button type="button" onClick={() => void enterDemo()} className="ts-button">
-            Open live demo
+          <button
+            type="button"
+            disabled={demoBusy}
+            onClick={() => void enterDemo()}
+            className="ts-button disabled:opacity-60"
+          >
+            {demoBusy ? "Opening demo..." : "Open live demo"}
           </button>
           <Link href="/signup" className="ts-button-secondary">
             Create workspace
@@ -115,6 +133,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             Sign in
           </Link>
         </div>
+        {demoError ? <p className="text-sm text-[#f0a5a5]">{demoError}</p> : null}
       </main>
     );
   }
