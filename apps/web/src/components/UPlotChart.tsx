@@ -22,6 +22,13 @@ interface UPlotChartProps {
   y1Unit?: string;
   emptyLabel?: string;
   syncKey?: string;
+  /** Changing this key resets any manual zoom so the new filter scope fits cleanly. */
+  scopeKey?: string;
+  /** Optional smooth loading dim while switching filters. */
+  loading?: boolean;
+  /** Optional shared reset counter so resetting zoom resets synced charts together. */
+  resetZoomVersion?: number;
+  onResetZoom?: () => void;
 }
 
 /**
@@ -36,16 +43,42 @@ export function UPlotChart({
   y1Unit = "",
   emptyLabel = "No data in selected window",
   syncKey,
+  scopeKey,
+  loading = false,
+  resetZoomVersion,
+  onResetZoom,
 }: UPlotChartProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const plotRef = useRef<uPlot | null>(null);
   const rafRef = useRef<number | null>(null);
   const latestDataRef = useRef<uPlot.AlignedData>(data);
   const zoomedRef = useRef(false);
+  const prevScopeRef = useRef(scopeKey);
   const [isZoomed, setIsZoomed] = useState(false);
 
   const hasPoints = Array.isArray(data[0]) && data[0].length > 0;
   const hasY1 = series.some((s) => s.scale === "y1");
+
+  // Reset zoom automatically whenever the active filter scope (env/range/region/service) changes
+  useEffect(() => {
+    if (prevScopeRef.current === scopeKey) return;
+    prevScopeRef.current = scopeKey;
+    zoomedRef.current = false;
+    setIsZoomed(false);
+    if (plotRef.current) {
+      plotRef.current.setData(latestDataRef.current, true);
+    }
+  }, [scopeKey]);
+
+  // Reset zoom when a synced sibling chart triggers a shared reset
+  useEffect(() => {
+    if (resetZoomVersion === undefined) return;
+    zoomedRef.current = false;
+    setIsZoomed(false);
+    if (plotRef.current) {
+      plotRef.current.setData(latestDataRef.current, true);
+    }
+  }, [resetZoomVersion]);
 
   useEffect(() => {
     latestDataRef.current = data;
@@ -53,7 +86,7 @@ export function UPlotChart({
     if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
     rafRef.current = requestAnimationFrame(() => {
       if (plotRef.current) {
-        // Preserve the user's zoomed X range during live SSE ticks.
+        // Preserve manual X-zoom during live ticks within the same scope.
         plotRef.current.setData(latestDataRef.current, !zoomedRef.current);
       }
       rafRef.current = null;
@@ -99,10 +132,14 @@ export function UPlotChart({
             if (min == null || max == null || !Number.isFinite(min) || !Number.isFinite(max)) {
               return [0, 100];
             }
-            if (min === max) {
-              return [Math.max(0, min - 1), max + 1];
+            if (max <= 0) {
+              return [0, 10];
             }
-            return [min, max];
+            // Anchor non-negative telemetry at 0 with subtle headroom so small fluctuations
+            // do not stretch vertically across the entire canvas when switching services.
+            const lo = min >= 0 ? 0 : min * 1.1;
+            const hi = Math.max(lo + 1, max * 1.12);
+            return [lo, hi];
           },
         },
         ...(hasY1
@@ -192,6 +229,7 @@ export function UPlotChart({
     zoomedRef.current = false;
     setIsZoomed(false);
     plotRef.current?.setData(latestDataRef.current, true);
+    onResetZoom?.();
   }
 
   return (
@@ -208,7 +246,9 @@ export function UPlotChart({
       <div
         ref={containerRef}
         onDoubleClick={resetZoom}
-        className={hasPoints ? "w-full min-w-0 overflow-hidden" : "w-full min-w-0 overflow-hidden opacity-25"}
+        className={`w-full min-w-0 overflow-hidden transition-opacity duration-200 ${
+          !hasPoints ? "opacity-25" : loading ? "opacity-60" : "opacity-100"
+        }`}
       />
       {!hasPoints ? (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center">

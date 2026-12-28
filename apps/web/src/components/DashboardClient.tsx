@@ -84,6 +84,8 @@ export function DashboardClient() {
   const [nextLogCursor, setNextLogCursor] = useState<string | null>(null);
   const [loadingMoreLogs, setLoadingMoreLogs] = useState(false);
   const [metricsUnavailable, setMetricsUnavailable] = useState(false);
+  const [metricsLoading, setMetricsLoading] = useState(false);
+  const [zoomResetVersion, setZoomResetVersion] = useState(0);
   const [lokiUnavailable, setLokiUnavailable] = useState(false);
   const [lastMetricTs, setLastMetricTs] = useState<string | null>(cached?.lastMetricTs ?? null);
   const [metricsSource, setMetricsSource] = useState<"live" | "demo-synthetic" | null>(
@@ -115,6 +117,12 @@ export function DashboardClient() {
   const fetchSeqRef = useRef(0);
   const fetchAbortRef = useRef<AbortController | null>(null);
   const drilldownWindowRef = useRef<{ from: string; to: string; service?: string; region?: Region | null } | null>(null);
+  // Tracks which filter scope has completed a snapshot load so an early SSE point
+  // from a newly selected service is NEVER appended onto the previous service's curve.
+  const scopeKey = `${environment}|${range}|${region}|${serviceSlug}`;
+  const activeScopeKeyRef = useRef(scopeKey);
+  const loadedScopeKeyRef = useRef<string | null>(null);
+  activeScopeKeyRef.current = scopeKey;
 
   // Initialize filters from URL once
   useEffect(() => {
@@ -141,9 +149,10 @@ export function DashboardClient() {
     window.history.replaceState(null, "", `?${sp.toString()}`);
   }, [environment, range, region, serviceSlug]);
 
-  // Reset log cursor whenever active query scope changes
+  // Reset log cursor & zoom guard whenever active query scope changes
   useEffect(() => {
     lastCursorNsRef.current = null;
+    setNextLogCursor(null);
     seenEventIdsRef.current.clear();
   }, [environment, range, region, serviceSlug]);
 
@@ -218,6 +227,8 @@ export function DashboardClient() {
     const controller = new AbortController();
     fetchAbortRef.current = controller;
     const seq = ++fetchSeqRef.current;
+    const requestedScope = `${environment}|${range}|${region}|${serviceSlug}`;
+    setMetricsLoading(true);
 
     const qs = new URLSearchParams({ env: environment, range });
     if (region) qs.set("region", region);
@@ -271,6 +282,10 @@ export function DashboardClient() {
         setRps(d.series.rps);
         setErrRate(d.series.errorRate.map((p) => ({ t: p.t, v: p.v !== null ? p.v * 100 : null })));
       }
+      if (latRes.ok && thrRes.ok) {
+        loadedScopeKeyRef.current = requestedScope;
+      }
+      setMetricsLoading(false);
       if (logRes) {
         if (logRes.ok) {
           setLokiUnavailable(false);
@@ -281,10 +296,12 @@ export function DashboardClient() {
           if (d.logs[0]) lastCursorNsRef.current = d.logs[0].ts_ns;
         } else if (logRes.status === 503) {
           setLokiUnavailable(true);
+          setNextLogCursor(null);
         }
       }
     } catch (err) {
       if ((err as { name?: string })?.name === "AbortError" || seq !== fetchSeqRef.current) return;
+      setMetricsLoading(false);
       setServicesError("Could not reach the API.");
       setServicesLoaded(true);
     }
@@ -338,6 +355,12 @@ export function DashboardClient() {
 
       es.addEventListener("metrics", (evt) => {
         receivedEventThisAttempt = true;
+        // Ignore SSE points until the matching filter scope's snapshot has finished loading,
+        // preventing mixed-service spikes when clicking quickly between services.
+        const thisScope = `${environment}|${range}|${region}|${serviceSlug}`;
+        if (loadedScopeKeyRef.current !== thisScope || activeScopeKeyRef.current !== thisScope) {
+          return;
+        }
         const payload = JSON.parse((evt as MessageEvent<string>).data) as {
           ts: string;
           source?: string;
@@ -352,8 +375,16 @@ export function DashboardClient() {
         }
         const byMetric = new Map(payload.points.map((p) => [p.metric, p]));
         const append = (prev: Point[], pt?: { timestamp: number; value: number | null }) => {
-          if (!pt) return prev;
-          if (prev.length > 0 && prev[prev.length - 1]?.t === pt.timestamp) return prev;
+          if (!pt || pt.value === null) return prev;
+          const last = prev[prev.length - 1];
+          if (last) {
+            if (pt.timestamp < last.t) return prev;
+            if (pt.timestamp === last.t) {
+              const copy = prev.slice(0, -1);
+              copy.push({ t: pt.timestamp, v: pt.value });
+              return copy;
+            }
+          }
           const next = [...prev, { t: pt.timestamp, v: pt.value }];
           return next.length > 650 ? next.slice(next.length - 650) : next;
         };
@@ -906,7 +937,17 @@ export function DashboardClient() {
               </span>
             ) : null}
           </div>
-          <UPlotChart data={latencyData} series={LATENCY_SERIES} yUnit="ms" height={190} syncKey="stratapulse-charts" />
+          <UPlotChart
+            data={latencyData}
+            series={LATENCY_SERIES}
+            yUnit="ms"
+            height={190}
+            syncKey="stratapulse-charts"
+            scopeKey={scopeKey}
+            loading={metricsLoading}
+            resetZoomVersion={zoomResetVersion}
+            onResetZoom={() => setZoomResetVersion((v) => v + 1)}
+          />
           <LatencyHistogram
             buckets={buckets}
             onSelectBucket={(b) =>
@@ -941,7 +982,17 @@ export function DashboardClient() {
               {rps.length} pts buffered
             </span>
           </div>
-          <UPlotChart data={throughputData} series={THROUGHPUT_SERIES} y1Unit="%" height={268} syncKey="stratapulse-charts" />
+          <UPlotChart
+            data={throughputData}
+            series={THROUGHPUT_SERIES}
+            y1Unit="%"
+            height={268}
+            syncKey="stratapulse-charts"
+            scopeKey={scopeKey}
+            loading={metricsLoading}
+            resetZoomVersion={zoomResetVersion}
+            onResetZoom={() => setZoomResetVersion((v) => v + 1)}
+          />
         </div>
       </section>
 

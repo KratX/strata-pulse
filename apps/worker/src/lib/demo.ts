@@ -95,9 +95,10 @@ export function synthesizeDemoPoint(
   const avgLat = specs.reduce((acc, s) => acc + s.baseLatencyMs, 0) / specs.length;
   const avgErr = specs.reduce((acc, s) => acc + s.baseErrPct, 0) / specs.length;
 
-  const wave = 1 + 0.16 * Math.sin(tSec / 180) + 0.07 * Math.cos(tSec / 53);
+  const wave = 1 + 0.14 * Math.sin(tSec / 180) + 0.05 * Math.cos(tSec / 53);
   const spike = Math.exp(-Math.pow(((tSec % 900) - 420) / 70, 2));
-  const noise = (pseudoRand(Math.floor(tSec / 15)) - 0.5) * 0.12;
+  // Smooth continuous jitter (no sudden ±12% cliff jumps between 15s buckets)
+  const noise = 0.03 * Math.sin(tSec / 23) + 0.02 * Math.cos(tSec / 11);
 
   const p50 = Number(Math.max(12, avgLat * (0.72 + 0.18 * spike + noise * 0.5) * wave).toFixed(2));
   const p95 = Number(Math.max(p50 * 1.4, avgLat * (1.85 + 0.95 * spike + noise)).toFixed(2));

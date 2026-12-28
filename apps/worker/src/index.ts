@@ -1076,18 +1076,20 @@ app.get("/api/stream", async (c) => {
     const p95Val = val(p95);
     const rpsVal = val(rps);
     if (sess.user.isDemo && p95Val === null && rpsVal === null) {
-      const synth = synthesizeDemoPoint(nowSec, regionParam, serviceParam);
+      // Snap synthetic demo SSE timestamps to 15s grid so they align cleanly with range snapshots
+      const alignedSec = Math.floor(nowSec / 15) * 15;
+      const synth = synthesizeDemoPoint(alignedSec, regionParam, serviceParam);
       lines.push(
         `event: metrics\ndata: ${JSON.stringify({
           ts: new Date().toISOString(),
           range: rangeParam,
           source: "demo-synthetic",
           points: [
-            { metric: "p50_ms", timestamp: nowSec, value: synth.p50 },
-            { metric: "p95_ms", timestamp: nowSec, value: synth.p95 },
-            { metric: "p99_ms", timestamp: nowSec, value: synth.p99 },
-            { metric: "rps", timestamp: nowSec, value: synth.rps },
-            { metric: "error_rate", timestamp: nowSec, value: synth.errorRate },
+            { metric: "p50_ms", timestamp: alignedSec, value: synth.p50 },
+            { metric: "p95_ms", timestamp: alignedSec, value: synth.p95 },
+            { metric: "p99_ms", timestamp: alignedSec, value: synth.p99 },
+            { metric: "rps", timestamp: alignedSec, value: synth.rps },
+            { metric: "error_rate", timestamp: alignedSec, value: synth.errorRate },
           ],
         })}\n`
       );
@@ -1105,19 +1107,19 @@ app.get("/api/stream", async (c) => {
     }
   } catch {
     if (sess.user.isDemo) {
-      const nowSec = Math.floor(Date.now() / 1000);
-      const synth = synthesizeDemoPoint(nowSec, regionParam, serviceParam);
+      const alignedSec = Math.floor(Math.floor(Date.now() / 1000) / 15) * 15;
+      const synth = synthesizeDemoPoint(alignedSec, regionParam, serviceParam);
       lines.push(
         `event: metrics\ndata: ${JSON.stringify({
           ts: new Date().toISOString(),
           range: rangeParam,
           source: "demo-synthetic",
           points: [
-            { metric: "p50_ms", timestamp: nowSec, value: synth.p50 },
-            { metric: "p95_ms", timestamp: nowSec, value: synth.p95 },
-            { metric: "p99_ms", timestamp: nowSec, value: synth.p99 },
-            { metric: "rps", timestamp: nowSec, value: synth.rps },
-            { metric: "error_rate", timestamp: nowSec, value: synth.errorRate },
+            { metric: "p50_ms", timestamp: alignedSec, value: synth.p50 },
+            { metric: "p95_ms", timestamp: alignedSec, value: synth.p95 },
+            { metric: "p99_ms", timestamp: alignedSec, value: synth.p99 },
+            { metric: "rps", timestamp: alignedSec, value: synth.rps },
+            { metric: "error_rate", timestamp: alignedSec, value: synth.errorRate },
           ],
         })}\n`
       );
