@@ -146,6 +146,15 @@ importers:
         specifier: ^5.8.2
         version: 5.9.3
 
+  packages/sdk:
+    devDependencies:
+      '@stratapulse/config':
+        specifier: workspace:*
+        version: link:../config
+      typescript:
+        specifier: ^5.8.2
+        version: 5.9.3
+
   telemetry/prober:
     dependencies:
       '@stratapulse/contracts':

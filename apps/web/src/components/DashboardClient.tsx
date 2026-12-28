@@ -86,6 +86,9 @@ export function DashboardClient() {
   const [metricsUnavailable, setMetricsUnavailable] = useState(false);
   const [lokiUnavailable, setLokiUnavailable] = useState(false);
   const [lastMetricTs, setLastMetricTs] = useState<string | null>(cached?.lastMetricTs ?? null);
+  const [metricsSource, setMetricsSource] = useState<"live" | "demo-synthetic" | null>(
+    cached?.metricsSource ?? null
+  );
   const [streamStatus, setStreamStatus] = useState<"connecting" | "connected" | "reconnecting">(
     "connecting"
   );
@@ -198,8 +201,9 @@ export function DashboardClient() {
       logs,
       pipelineHealth,
       lastMetricTs,
+      metricsSource,
     };
-  }, [services, servicesLoaded, incidents, p50, p95, p99, rps, errRate, buckets, logs, pipelineHealth, lastMetricTs]);
+  }, [services, servicesLoaded, incidents, p50, p95, p99, rps, errRate, buckets, logs, pipelineHealth, lastMetricTs, metricsSource]);
 
   const fetchSnapshots = useCallback(async () => {
     if (!user) return;
@@ -233,6 +237,7 @@ export function DashboardClient() {
       if (latRes.ok) {
         setMetricsUnavailable(false);
         const d = (await latRes.json()) as {
+          source?: string;
           series: { p50: Point[]; p95: Point[]; p99: Point[] };
           histogram: HistogramBucket[];
           fetchedAt: string;
@@ -242,6 +247,7 @@ export function DashboardClient() {
         setP99(d.series.p99);
         setBuckets(d.histogram);
         setLastMetricTs(d.fetchedAt);
+        setMetricsSource(d.source === "demo-synthetic" ? "demo-synthetic" : "live");
       } else if (latRes.status === 503) {
         setMetricsUnavailable(true);
       }
@@ -320,10 +326,16 @@ export function DashboardClient() {
         receivedEventThisAttempt = true;
         const payload = JSON.parse((evt as MessageEvent<string>).data) as {
           ts: string;
+          source?: string;
           points: Array<{ metric: string; timestamp: number; value: number | null }>;
         };
         setMetricsUnavailable(false);
         setLastMetricTs(payload.ts);
+        if (payload.source === "demo-synthetic") {
+          setMetricsSource("demo-synthetic");
+        } else if (payload.points.some((p) => p.value !== null)) {
+          setMetricsSource("live");
+        }
         const byMetric = new Map(payload.points.map((p) => [p.metric, p]));
         const append = (prev: Point[], pt?: { timestamp: number; value: number | null }) => {
           if (!pt) return prev;
@@ -826,7 +838,17 @@ export function DashboardClient() {
         <div className="sp-card flex min-w-0 flex-col gap-3 overflow-hidden p-4">
           <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
             <div>
-              <h2 className="text-sm font-medium text-[var(--ink)]">Regional latency percentiles</h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-sm font-medium text-[var(--ink)]">Regional latency percentiles</h2>
+                {metricsSource === "demo-synthetic" ? (
+                  <span
+                    title="Generated synthetic telemetry for the public demo workspace"
+                    className="rounded border border-[var(--hairline-strong)] bg-[var(--surface-raised)] px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase tracking-wide text-[var(--ink-faint)]"
+                  >
+                    Simulated
+                  </span>
+                ) : null}
+              </div>
               <p className="text-[11px] text-[var(--ink-faint)]">
                 p50 / p95 / p99 via dynamic-step PromQL (uPlot Canvas2D)
               </p>
@@ -857,7 +879,17 @@ export function DashboardClient() {
         <div className="sp-card flex min-w-0 flex-col gap-3 overflow-hidden p-4">
           <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
             <div>
-              <h2 className="text-sm font-medium text-[var(--ink)]">Throughput &amp; error rate</h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-sm font-medium text-[var(--ink)]">Throughput &amp; error rate</h2>
+                {metricsSource === "demo-synthetic" ? (
+                  <span
+                    title="Generated synthetic telemetry for the public demo workspace"
+                    className="rounded border border-[var(--hairline-strong)] bg-[var(--surface-raised)] px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase tracking-wide text-[var(--ink-faint)]"
+                  >
+                    Simulated
+                  </span>
+                ) : null}
+              </div>
               <p className="text-[11px] text-[var(--ink-faint)]">
                 Requests/sec and 5xx error ratio synchronized to {range} window
               </p>

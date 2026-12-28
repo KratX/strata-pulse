@@ -2,10 +2,10 @@
 
 import { useEffect, useState } from "react";
 
-type Tab = "node" | "curl" | "python";
+type Tab = "sdk" | "node" | "curl" | "python";
 
 export function IntegrationSnippets({ activeKey }: { activeKey: string | null }) {
-  const [tab, setTab] = useState<Tab>("node");
+  const [tab, setTab] = useState<Tab>("sdk");
   const [origin, setOrigin] = useState("https://your-domain.com");
   const [copied, setCopied] = useState(false);
 
@@ -16,6 +16,18 @@ export function IntegrationSnippets({ activeKey }: { activeKey: string | null })
   const keyDisplay = activeKey ?? "sp_live_YOUR_API_KEY";
 
   const snippets: Record<Tab, string> = {
+    sdk: `import { createPulse } from "@stratapulse/sdk";
+
+const pulse = createPulse({
+  apiKey: "${keyDisplay}",
+  endpoint: "${origin}",
+  service: "my-website",
+  environment: "prod",
+  region: "us-east",
+});
+
+await pulse.info("Checkout succeeded", { status: 200, duration_ms: 42 });
+const trackedFetch = pulse.wrapFetch(fetch);`,
     node: `await fetch("${origin}/api/ingest/logs", {
   method: "POST",
   headers: {
@@ -97,7 +109,7 @@ requests.post(
     <div className="mt-5 rounded-lg border border-slate-800 bg-[#040812]">
       <div className="flex items-center justify-between border-b border-slate-800 px-3 py-2">
         <div className="flex gap-1">
-          {(["node", "curl", "python"] as Tab[]).map((t) => (
+          {(["sdk", "node", "curl", "python"] as Tab[]).map((t) => (
             <button
               key={t}
               type="button"

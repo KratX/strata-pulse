@@ -26,3 +26,7 @@ crons = ["* * * * *"]
 #   GRAFANA_LOKI_TOKEN        (Grafana Cloud access policy token with logs:read & logs:write)
 #   GRAFANA_OTLP_URL          (optional, e.g. https://otlp-gateway-prod-XX.grafana.net/otlp)
 #   GRAFANA_OTLP_AUTH         (optional, base64(instanceId:token))
+#   RESEND_API_KEY            (optional, enables password reset emails via Resend)
+#   RESEND_FROM_EMAIL         (optional, e.g. "StrataPulse <no-reply@yourdomain.com>")
+#   GITHUB_CLIENT_ID          (optional, enables GitHub OAuth sign-in)
+#   GITHUB_CLIENT_SECRET      (optional, enables GitHub OAuth sign-in)

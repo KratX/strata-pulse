@@ -28,6 +28,24 @@ interface AlertRuleRow {
   lastEvalStatus: "ok" | "no_data" | "eval_error" | null;
 }
 
+interface SilenceRow {
+  id: string;
+  serviceId: string | null;
+  serviceName: string | null;
+  reason: string;
+  startsAt: string;
+  endsAt: string;
+}
+
+function lastFinite(points: Array<{ t: number; v: number | null }> | undefined): number | null {
+  if (!points) return null;
+  for (let i = points.length - 1; i >= 0; i -= 1) {
+    const v = points[i]?.v;
+    if (typeof v === "number" && Number.isFinite(v)) return v;
+  }
+  return null;
+}
+
 export default function AlertsPage() {
   const { user } = useWorkspaceSession();
   const { showToast } = useToast();
@@ -45,7 +63,26 @@ export default function AlertsPage() {
   const [services, setServices] = useState<ServiceSummary[]>(initialServices);
   const [channels, setChannels] = useState<NotificationChannel[]>([]);
   const [deliveries, setDeliveries] = useState<NotificationDelivery[]>([]);
+  const [silences, setSilences] = useState<SilenceRow[]>([]);
   const [statusFilter, setStatusFilter] = useState<"" | "open" | "acknowledged" | "resolved">("");
+
+  // Live observed metric preview for threshold input
+  const [observedPreview, setObservedPreview] = useState<{
+    p95: number | null;
+    p99: number | null;
+    rps: number | null;
+    errorRate: number | null;
+  }>({
+    p95: lastFinite(workspaceCache.console?.p95),
+    p99: lastFinite(workspaceCache.console?.p99),
+    rps: lastFinite(workspaceCache.console?.rps),
+    errorRate: lastFinite(workspaceCache.console?.errRate),
+  });
+
+  // Maintenance window (silence) form state
+  const [silServiceId, setSilServiceId] = useState("");
+  const [silDurationMin, setSilDurationMin] = useState(60);
+  const [silReason, setSilReason] = useState("");
 
   // Create notification channel state
   const [chName, setChName] = useState("");
@@ -69,12 +106,13 @@ export default function AlertsPage() {
 
   const load = useCallback(async () => {
     const incQs = statusFilter ? `?status=${statusFilter}&limit=50` : "?limit=50";
-    const [rRes, iRes, sRes, chRes, delRes] = await Promise.all([
+    const [rRes, iRes, sRes, chRes, delRes, silRes] = await Promise.all([
       fetch("/api/alert-rules", { credentials: "include" }),
       fetch(`/api/incidents${incQs}`, { credentials: "include" }),
       fetch("/api/services", { credentials: "include" }),
       fetch("/api/notifications/channels", { credentials: "include" }).catch(() => null),
       fetch("/api/notifications/deliveries", { credentials: "include" }).catch(() => null),
+      fetch("/api/silences", { credentials: "include" }).catch(() => null),
     ]);
     let nextRules = rulesRef.current;
     let nextIncidents = incidentsRef.current;
@@ -98,6 +136,9 @@ export default function AlertsPage() {
     if (delRes?.ok) {
       setDeliveries(((await delRes.json()) as { deliveries: NotificationDelivery[] }).deliveries);
     }
+    if (silRes?.ok) {
+      setSilences(((await silRes.json()) as { silences: SilenceRow[] }).silences);
+    }
     workspaceCache.alertsPage = {
       rules: nextRules,
       incidents: nextIncidents,
@@ -108,6 +149,96 @@ export default function AlertsPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  // Fetch live observed metric snapshot for threshold preview when target service changes
+  useEffect(() => {
+    const svc = services.find((s) => s.id === serviceId);
+    const qs = new URLSearchParams({ env: svc?.environment ?? "prod", range: "15m" });
+    if (svc?.slug) qs.set("service", svc.slug);
+    let cancelled = false;
+    Promise.all([
+      fetch(`/api/metrics/latency?${qs.toString()}`, { credentials: "include" }).catch(() => null),
+      fetch(`/api/metrics/throughput?${qs.toString()}`, { credentials: "include" }).catch(() => null),
+    ])
+      .then(async ([latRes, thrRes]) => {
+        if (cancelled) return;
+        let p95: number | null = null;
+        let p99: number | null = null;
+        let rps: number | null = null;
+        let errorRate: number | null = null;
+        if (latRes?.ok) {
+          const d = (await latRes.json()) as {
+            series?: { p95?: Array<{ t: number; v: number | null }>; p99?: Array<{ t: number; v: number | null }> };
+          };
+          p95 = lastFinite(d.series?.p95);
+          p99 = lastFinite(d.series?.p99);
+        }
+        if (thrRes?.ok) {
+          const d = (await thrRes.json()) as {
+            series?: { rps?: Array<{ t: number; v: number | null }>; errorRate?: Array<{ t: number; v: number | null }> };
+          };
+          rps = lastFinite(d.series?.rps);
+          const rawErr = lastFinite(d.series?.errorRate);
+          errorRate = rawErr !== null ? rawErr * 100 : null;
+        }
+        setObservedPreview({ p95, p99, rps, errorRate });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [serviceId, services]);
+
+  async function createSilence(e: React.FormEvent) {
+    e.preventDefault();
+    const res = await fetch("/api/silences", {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": user.csrfToken },
+      body: JSON.stringify({
+        serviceId: silServiceId || null,
+        durationMinutes: Number(silDurationMin),
+        reason: silReason.trim() || "Scheduled maintenance",
+      }),
+    });
+    const body = (await res.json().catch(() => ({}))) as { message?: string };
+    if (!res.ok) {
+      showToast(body.message ?? `Failed to create silence (HTTP ${res.status}).`, "error");
+      return;
+    }
+    setSilReason("");
+    showToast("Maintenance window started. Webhook notifications are muted.", "success");
+    await load();
+  }
+
+  async function deleteSilence(id: string) {
+    const res = await fetch(`/api/silences/${id}`, {
+      method: "DELETE",
+      credentials: "include",
+      headers: { "X-CSRF-Token": user.csrfToken },
+    });
+    if (res.ok) {
+      showToast("Maintenance window ended.", "success");
+      await load();
+    } else {
+      const body = (await res.json().catch(() => ({}))) as { message?: string };
+      showToast(body.message ?? "Failed to remove silence.", "error");
+    }
+  }
+
+  const selectedSvcObj = services.find((s) => s.id === serviceId);
+  const currentMetricText = (() => {
+    if (metric === "probe_availability") {
+      return selectedSvcObj?.availability !== null && selectedSvcObj?.availability !== undefined
+        ? `${selectedSvcObj.availability.toFixed(3)} (${(selectedSvcObj.availability * 100).toFixed(1)}%)`
+        : "no data";
+    }
+    if (metric === "p95_latency_ms") return observedPreview.p95 !== null ? `${observedPreview.p95.toFixed(1)} ms` : "no data";
+    if (metric === "p99_latency_ms") return observedPreview.p99 !== null ? `${observedPreview.p99.toFixed(1)} ms` : "no data";
+    if (metric === "request_rate") return observedPreview.rps !== null ? `${observedPreview.rps.toFixed(1)} req/s` : "no data";
+    if (metric === "error_rate") return observedPreview.errorRate !== null ? `${observedPreview.errorRate.toFixed(2)}%` : "no data";
+    return "no data";
+  })();
 
   async function createRule(e: React.FormEvent) {
     e.preventDefault();
@@ -333,6 +464,11 @@ export default function AlertsPage() {
             <button type="submit" className="sp-btn-primary">
               Create rule
             </button>
+            <p className="w-full text-[11px] text-[var(--ink-faint)]">
+              Current observed <code className="text-[var(--ink-muted)]">{metric}</code> for{" "}
+              <span className="text-[var(--ink-muted)]">{selectedSvcObj?.name ?? "selected service"}</span>:{" "}
+              <span className="font-mono text-[var(--accent-strong)]">{currentMetricText}</span>
+            </p>
           </form>
         ) : null}
 
@@ -466,6 +602,98 @@ export default function AlertsPage() {
                         ) : (
                           "—"
                         )}
+                      </td>
+                    ) : null}
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {/* MAINTENANCE WINDOWS / ALERT SILENCES */}
+      <section className="sp-card p-5">
+        <h2 className="text-base font-medium text-[var(--ink)]">
+          Maintenance windows ({silences.length} active)
+        </h2>
+        <p className="mt-1 text-xs text-[var(--ink-muted)]">
+          Temporarily mute webhook notifications for a single service or the entire workspace during
+          planned deploys and migrations. Incidents still appear in the console.
+        </p>
+
+        {canAck ? (
+          <form onSubmit={(e) => void createSilence(e)} className="mt-4 flex flex-wrap gap-2">
+            <select
+              value={silServiceId}
+              onChange={(e) => setSilServiceId(e.target.value)}
+              className="sp-input max-w-xs truncate"
+            >
+              <option value="">All services</option>
+              {services.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+            <select
+              value={silDurationMin}
+              onChange={(e) => setSilDurationMin(Number(e.target.value))}
+              className="sp-input"
+            >
+              <option value={15}>15 minutes</option>
+              <option value={60}>1 hour</option>
+              <option value={240}>4 hours</option>
+              <option value={1440}>24 hours</option>
+            </select>
+            <input
+              value={silReason}
+              onChange={(e) => setSilReason(e.target.value)}
+              placeholder="Reason (e.g. Database migration)"
+              className="sp-input w-full flex-1 sm:min-w-[220px]"
+            />
+            <button type="submit" className="sp-btn-secondary">
+              Mute alerts
+            </button>
+          </form>
+        ) : null}
+
+        <div className="mt-4 overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="border-b border-[var(--hairline)] text-[10px] uppercase tracking-wider text-[var(--ink-faint)]">
+              <tr>
+                <th className="py-2 pr-3">Scope</th>
+                <th className="py-2 pr-3">Reason</th>
+                <th className="py-2 pr-3">Ends</th>
+                {canAck ? <th className="py-2 text-right">Action</th> : null}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[var(--hairline)]">
+              {silences.length === 0 ? (
+                <tr>
+                  <td colSpan={4} className="py-5 text-center text-[var(--ink-faint)]">
+                    No active maintenance windows.
+                  </td>
+                </tr>
+              ) : (
+                silences.map((sil) => (
+                  <tr key={sil.id}>
+                    <td className="py-2.5 pr-3 font-medium text-[var(--ink)]">
+                      {sil.serviceName ?? "All services"}
+                    </td>
+                    <td className="py-2.5 pr-3 text-[var(--ink-muted)]">{sil.reason}</td>
+                    <td className="whitespace-nowrap py-2.5 pr-3 font-mono text-[var(--ink-faint)]">
+                      {new Date(sil.endsAt).toLocaleString()}
+                    </td>
+                    {canAck ? (
+                      <td className="py-2.5 text-right">
+                        <button
+                          type="button"
+                          onClick={() => void deleteSilence(sil.id)}
+                          className="sp-btn-danger"
+                        >
+                          End early
+                        </button>
                       </td>
                     ) : null}
                   </tr>

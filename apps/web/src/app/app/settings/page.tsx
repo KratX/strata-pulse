@@ -38,6 +38,15 @@ interface AuditRow {
   createdAt: string;
 }
 
+interface InviteRow {
+  id: string;
+  email: string;
+  role: WorkspaceRole;
+  expiresAt: string;
+  acceptedAt: string | null;
+  createdAt: string;
+}
+
 function QuotaBar({ label, used, max }: { label: string; used: number | null; max: number | null }) {
   const pct = used !== null && max ? Math.min(100, Math.round((used / max) * 100)) : 0;
   return (
@@ -79,6 +88,10 @@ export default function SettingsPage() {
   const [memberEmail, setMemberEmail] = useState("");
   const [memberPass, setMemberPass] = useState("");
   const [memberRole, setMemberRole] = useState<WorkspaceRole>("operator");
+  const [invites, setInvites] = useState<InviteRow[]>([]);
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [inviteRole, setInviteRole] = useState<WorkspaceRole>("operator");
+  const [createdInviteUrl, setCreatedInviteUrl] = useState<string | null>(null);
 
   const wsInfoRef = useRef<WorkspaceInfo | null>(wsInfo);
   const keysRef = useRef<ApiKeyRow[]>(keys);
@@ -118,10 +131,16 @@ export default function SettingsPage() {
       }
     }
     if (isAdmin) {
-      const aRes = await fetch("/api/audit-events?limit=30", { credentials: "include" });
+      const [aRes, invRes] = await Promise.all([
+        fetch("/api/audit-events?limit=30", { credentials: "include" }),
+        fetch("/api/invites", { credentials: "include" }).catch(() => null),
+      ]);
       if (aRes.ok) {
         nextAudits = ((await aRes.json()) as { events: AuditRow[] }).events;
         setAudits(nextAudits);
+      }
+      if (invRes?.ok) {
+        setInvites(((await invRes.json()) as { invites: InviteRow[] }).invites);
       }
     }
     workspaceCache.settingsPage = {
@@ -243,6 +262,41 @@ export default function SettingsPage() {
     } else {
       const body = (await res.json().catch(() => ({}))) as { message?: string };
       showToast(body.message ?? `Failed to remove member (HTTP ${res.status}).`, "error");
+    }
+  }
+
+  async function createInvite(e: React.FormEvent) {
+    e.preventDefault();
+    setCreatedInviteUrl(null);
+    const res = await fetch("/api/invites", {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": user.csrfToken },
+      body: JSON.stringify({ email: inviteEmail, role: inviteRole }),
+    });
+    const body = (await res.json().catch(() => ({}))) as { inviteUrl?: string; message?: string };
+    if (!res.ok) {
+      showToast(body.message ?? `Failed to create invite (HTTP ${res.status}).`, "error");
+      return;
+    }
+    setInviteEmail("");
+    setCreatedInviteUrl(body.inviteUrl ?? null);
+    showToast("Invite link created (valid for 7 days).", "success");
+    await load();
+  }
+
+  async function revokeInvite(id: string) {
+    const res = await fetch(`/api/invites/${id}`, {
+      method: "DELETE",
+      credentials: "include",
+      headers: { "X-CSRF-Token": user.csrfToken },
+    });
+    if (res.ok) {
+      showToast("Invite revoked.", "success");
+      await load();
+    } else {
+      const body = (await res.json().catch(() => ({}))) as { message?: string };
+      showToast(body.message ?? "Failed to revoke invite.", "error");
     }
   }
 
@@ -510,6 +564,111 @@ export default function SettingsPage() {
           </table>
         </div>
       </section>
+
+      {/* INVITE LINKS */}
+      {isAdmin ? (
+        <section className="sp-card p-5">
+          <h2 className="text-base font-medium text-[var(--ink)]">
+            Invite links ({invites.filter((i) => !i.acceptedAt).length} pending)
+          </h2>
+          <p className="mt-1 text-xs text-[var(--ink-muted)]">
+            Generate a single-use, 7-day invite link so teammates can join without sharing a
+            temporary password.
+          </p>
+          <form onSubmit={(e) => void createInvite(e)} className="mt-4 flex flex-wrap gap-2">
+            <input
+              type="email"
+              required
+              value={inviteEmail}
+              onChange={(e) => setInviteEmail(e.target.value)}
+              placeholder="invitee@company.com"
+              className="sp-input w-full sm:w-64"
+            />
+            <select
+              value={inviteRole}
+              onChange={(e) => setInviteRole(e.target.value as WorkspaceRole)}
+              className="sp-input"
+            >
+              <option value="viewer">viewer</option>
+              <option value="operator">operator</option>
+              <option value="admin">admin</option>
+            </select>
+            <button type="submit" className="sp-btn-secondary">
+              Create invite link
+            </button>
+          </form>
+
+          {createdInviteUrl ? (
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-3 text-xs text-emerald-100">
+              <div className="min-w-0 flex-1">
+                <p className="font-semibold">Copy this invite link now (shown once):</p>
+                <code className="mt-1 block break-all font-mono text-emerald-300">
+                  {createdInviteUrl}
+                </code>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard.writeText(createdInviteUrl);
+                  showToast("Invite URL copied.", "success");
+                }}
+                className="sp-btn-secondary shrink-0"
+              >
+                Copy link
+              </button>
+            </div>
+          ) : null}
+
+          {invites.length > 0 ? (
+            <div className="mt-4 overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-[var(--hairline)] text-[10px] uppercase tracking-wider text-[var(--ink-faint)]">
+                  <tr>
+                    <th className="py-2 pr-3">Email</th>
+                    <th className="py-2 pr-3">Role</th>
+                    <th className="py-2 pr-3">Status</th>
+                    <th className="py-2 pr-3">Expires</th>
+                    <th className="py-2 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--hairline)]">
+                  {invites.map((inv) => (
+                    <tr key={inv.id}>
+                      <td className="py-2 pr-3 text-[var(--ink)]">{inv.email}</td>
+                      <td className="py-2 pr-3 uppercase text-[var(--accent-strong)]">{inv.role}</td>
+                      <td className="py-2 pr-3">
+                        {inv.acceptedAt ? (
+                          <span className="text-[#8fd4b2]">Accepted</span>
+                        ) : new Date(inv.expiresAt).getTime() < Date.now() ? (
+                          <span className="text-[var(--ink-faint)]">Expired</span>
+                        ) : (
+                          <span className="text-[#edd09d]">Pending</span>
+                        )}
+                      </td>
+                      <td className="whitespace-nowrap py-2 pr-3 font-mono text-[var(--ink-faint)]">
+                        {new Date(inv.expiresAt).toLocaleDateString()}
+                      </td>
+                      <td className="py-2 text-right">
+                        {!inv.acceptedAt ? (
+                          <button
+                            type="button"
+                            onClick={() => void revokeInvite(inv.id)}
+                            className="sp-btn-danger"
+                          >
+                            Revoke
+                          </button>
+                        ) : (
+                          "—"
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : null}
+        </section>
+      ) : null}
 
       {/* AUDIT LOG */}
       {isAdmin ? (

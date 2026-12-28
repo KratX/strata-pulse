@@ -26,6 +26,7 @@ import type { WorkerEnv } from "./env.js";
 import { isTrue } from "./env.js";
 import {
   alertRules,
+  alertSilences,
   apiKeys,
   auditEvents,
   createDb,
@@ -33,11 +34,13 @@ import {
   incidents,
   notificationChannels,
   notificationDeliveries,
+  passwordResetTokens,
   probeResults,
   probes,
   services,
   sessions,
   users,
+  workspaceInvites,
   workspaceMembers,
   workspaces,
 } from "./db.js";
@@ -65,9 +68,73 @@ import {
   synthesizeDemoPoint,
 } from "./lib/demo.js";
 import { logqlForTenant, selector } from "./lib/queries.js";
+import { checkEdgeRateLimit, getClientIp } from "./lib/rate-limit.js";
 import { redactAttributes, redactLogBody } from "./lib/redact.js";
 import { validateProbeUrlEdge } from "./lib/ssrf.js";
 import { runScheduledChecks } from "./cron.js";
+
+function rateLimitResponse(
+  c: Context<{ Bindings: WorkerEnv; Variables: AppVars }>,
+  key: string,
+  limit: number,
+  windowMs: number
+) {
+  const res = checkEdgeRateLimit(key, limit, windowMs);
+  if (!res.allowed) {
+    c.header("Retry-After", String(res.retryAfterSeconds));
+    return c.json(
+      {
+        error: "rate_limited",
+        message: `Too many requests. Try again in ${res.retryAfterSeconds}s.`,
+      },
+      429
+    );
+  }
+  return null;
+}
+
+function normalizedWebOrigin(webOrigin: string): string {
+  return webOrigin.replace(/\/+$/, "");
+}
+
+async function createAndSetSession(
+  c: Context<{ Bindings: WorkerEnv; Variables: AppVars }>,
+  db: ReturnType<typeof createDb>,
+  userRow: { id: string; email: string },
+  membership: { workspaceId: string; workspaceSlug: string; workspaceName: string; role: WorkspaceRole },
+  isDemo = false
+) {
+  const rawToken = randomToken(32);
+  const csrfToken = randomToken(24);
+  const ttlHours = Number(isDemo ? (c.env.DEMO_SESSION_TTL_HOURS ?? 4) : (c.env.SESSION_TTL_HOURS ?? 24));
+  const expiresAt = new Date(Date.now() + ttlHours * 3_600_000);
+  await db.insert(sessions).values({
+    userId: userRow.id,
+    workspaceId: membership.workspaceId,
+    tokenHash: await sha256Hex(rawToken),
+    csrfToken,
+    isDemo,
+    expiresAt,
+  });
+  setCookie(c, c.env.SESSION_COOKIE_NAME ?? "sp_session", rawToken, {
+    httpOnly: true,
+    sameSite: "Lax",
+    secure: c.env.NODE_ENV === "production",
+    path: "/",
+    expires: expiresAt,
+  });
+  return {
+    id: userRow.id,
+    email: userRow.email,
+    workspaceId: membership.workspaceId,
+    workspaceSlug: membership.workspaceSlug,
+    workspaceName: membership.workspaceName,
+    role: membership.role,
+    isDemo,
+    csrfToken,
+    expiresAt: expiresAt.toISOString(),
+  } satisfies SessionUser;
+}
 
 const ROLE_RANK: Record<WorkspaceRole, number> = { viewer: 1, operator: 2, admin: 3 };
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -227,6 +294,8 @@ app.post("/api/auth/signup", async (c) => {
   if (!isOriginAllowed(c.req.header("origin"), c.env.WEB_ORIGIN)) {
     return c.json({ error: "invalid_origin", message: "Origin mismatch" }, 403);
   }
+  const limited = rateLimitResponse(c, `signup:${getClientIp(c.req.header.bind(c.req))}`, 10, 60 * 60_000);
+  if (limited) return limited;
   const parsed = SignupRequestSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) {
     return c.json({ error: "validation_error", message: parsed.error.issues[0]?.message ?? "Invalid input" }, 400);
@@ -303,6 +372,8 @@ app.post("/api/auth/login", async (c) => {
   if (!isOriginAllowed(c.req.header("origin"), c.env.WEB_ORIGIN)) {
     return c.json({ error: "invalid_origin", message: "Origin mismatch" }, 403);
   }
+  const limited = rateLimitResponse(c, `login:${getClientIp(c.req.header.bind(c.req))}`, 20, 60_000);
+  if (limited) return limited;
   const parsed = LoginRequestSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json({ error: "validation_error", message: "Invalid credentials" }, 400);
 
@@ -362,6 +433,8 @@ app.post("/api/auth/demo", async (c) => {
   if (!isOriginAllowed(c.req.header("origin"), c.env.WEB_ORIGIN)) {
     return c.json({ error: "invalid_origin", message: "Origin mismatch" }, 403);
   }
+  const limited = rateLimitResponse(c, `demo:${getClientIp(c.req.header.bind(c.req))}`, 20, 60_000);
+  if (limited) return limited;
   const db = createDb(c.env.DATABASE_URL);
   const demoWs = (await db.select().from(workspaces).where(eq(workspaces.isDemo, true)).limit(1))[0];
   const demoUser = (await db.select().from(users).where(eq(users.email, "demo@stratapulse.local")).limit(1))[0];
@@ -438,6 +511,378 @@ app.post("/api/auth/logout", async (c) => {
   return c.json({ ok: true });
 });
 
+// Password reset (anti-enumeration; sends email only when RESEND_API_KEY is configured)
+app.post("/api/auth/forgot-password", async (c) => {
+  if (!isOriginAllowed(c.req.header("origin"), c.env.WEB_ORIGIN)) {
+    return c.json({ error: "invalid_origin", message: "Origin mismatch" }, 403);
+  }
+  const limited = rateLimitResponse(c, `forgot:${getClientIp(c.req.header.bind(c.req))}`, 5, 15 * 60_000);
+  if (limited) return limited;
+
+  const parsed = z.object({ email: z.string().email() }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: "validation_error", message: "Enter a valid email address." }, 400);
+
+  const emailConfigured = Boolean(c.env.RESEND_API_KEY && c.env.RESEND_FROM_EMAIL);
+  const db = createDb(c.env.DATABASE_URL);
+  const email = parsed.data.email.trim().toLowerCase();
+
+  try {
+    const userRow = (await db.select({ id: users.id, email: users.email }).from(users).where(eq(users.email, email)).limit(1))[0];
+    if (userRow && userRow.email !== "demo@stratapulse.local") {
+      const rawToken = randomToken(32);
+      const tokenHash = await sha256Hex(rawToken);
+      const expiresAt = new Date(Date.now() + 60 * 60_000);
+      await db.insert(passwordResetTokens).values({ userId: userRow.id, tokenHash, expiresAt });
+
+      if (emailConfigured) {
+        const resetUrl = `${normalizedWebOrigin(c.env.WEB_ORIGIN)}/reset-password?token=${encodeURIComponent(rawToken)}`;
+        await fetch("https://api.resend.com/emails", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${c.env.RESEND_API_KEY}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            from: c.env.RESEND_FROM_EMAIL,
+            to: [userRow.email],
+            subject: "Reset your StrataPulse password",
+            text: `Reset your password using this link (expires in 1 hour):\n\n${resetUrl}\n\nIf you did not request this, you can safely ignore this email.`,
+          }),
+          signal: AbortSignal.timeout(5000),
+        }).catch(() => {});
+      }
+    }
+  } catch {
+    // Always return uniform anti-enumeration response.
+  }
+
+  return c.json({
+    ok: true,
+    emailConfigured,
+    message: emailConfigured
+      ? "If an account exists for that email, a password reset link has been sent."
+      : "Reset email delivery is not configured on this deployment yet (missing RESEND_API_KEY / RESEND_FROM_EMAIL).",
+  });
+});
+
+app.post("/api/auth/reset-password", async (c) => {
+  if (!isOriginAllowed(c.req.header("origin"), c.env.WEB_ORIGIN)) {
+    return c.json({ error: "invalid_origin", message: "Origin mismatch" }, 403);
+  }
+  const limited = rateLimitResponse(c, `reset:${getClientIp(c.req.header.bind(c.req))}`, 10, 15 * 60_000);
+  if (limited) return limited;
+
+  const parsed = z
+    .object({ token: z.string().min(16).max(200), password: z.string().min(8).max(128) })
+    .safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    return c.json({ error: "validation_error", message: "Provide a valid reset token and a password of at least 8 characters." }, 400);
+  }
+
+  const db = createDb(c.env.DATABASE_URL);
+  const tokenHash = await sha256Hex(parsed.data.token.trim());
+  const now = new Date();
+  const row = (
+    await db
+      .select()
+      .from(passwordResetTokens)
+      .where(and(eq(passwordResetTokens.tokenHash, tokenHash), isNull(passwordResetTokens.usedAt), gt(passwordResetTokens.expiresAt, now)))
+      .limit(1)
+  )[0];
+  if (!row) {
+    return c.json({ error: "invalid_token", message: "This reset link is invalid or has expired." }, 400);
+  }
+
+  const newHash = await hashPasswordWeb(parsed.data.password);
+  await db.update(users).set({ passwordHash: newHash }).where(eq(users.id, row.userId));
+  await db.update(passwordResetTokens).set({ usedAt: now }).where(eq(passwordResetTokens.id, row.id));
+  await db.delete(sessions).where(eq(sessions.userId, row.userId));
+  deleteCookie(c, c.env.SESSION_COOKIE_NAME ?? "sp_session", { path: "/" });
+  return c.json({ ok: true, message: "Password updated. You can now sign in with your new password." });
+});
+
+// Workspace Invites
+app.get("/api/invites", async (c) => {
+  const sess = await getSession(c);
+  if (!sess) return c.json({ error: "unauthorized" }, 401);
+  if (ROLE_RANK[sess.user.role] < ROLE_RANK.admin) return c.json({ error: "forbidden" }, 403);
+  const db = createDb(c.env.DATABASE_URL);
+  const rows = await db
+    .select({
+      id: workspaceInvites.id,
+      email: workspaceInvites.email,
+      role: workspaceInvites.role,
+      expiresAt: workspaceInvites.expiresAt,
+      acceptedAt: workspaceInvites.acceptedAt,
+      createdAt: workspaceInvites.createdAt,
+    })
+    .from(workspaceInvites)
+    .where(eq(workspaceInvites.workspaceId, sess.user.workspaceId))
+    .orderBy(desc(workspaceInvites.createdAt))
+    .limit(50)
+    .catch(() => []);
+  return c.json({ invites: rows });
+});
+
+app.post("/api/invites", async (c) => {
+  const sess = await getSession(c);
+  if (!sess) return c.json({ error: "unauthorized" }, 401);
+  if (ROLE_RANK[sess.user.role] < ROLE_RANK.admin || !checkCsrf(c, sess.user)) {
+    return c.json({ error: "forbidden" }, 403);
+  }
+  const parsed = z
+    .object({ email: z.string().email(), role: WorkspaceRoleSchema.default("operator") })
+    .safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: "validation_error", message: "Provide a valid email and role." }, 400);
+
+  const db = createDb(c.env.DATABASE_URL);
+  const memCnt =
+    (await db.select({ value: count() }).from(workspaceMembers).where(eq(workspaceMembers.workspaceId, sess.user.workspaceId)))[0]
+      ?.value ?? 0;
+  if (memCnt >= FREE_TIER_QUOTAS.maxMembers) {
+    return c.json({ error: "quota_exceeded", message: `Workspace limit reached (${FREE_TIER_QUOTAS.maxMembers} members).` }, 409);
+  }
+
+  const rawToken = randomToken(32);
+  const tokenHash = await sha256Hex(rawToken);
+  const expiresAt = new Date(Date.now() + 7 * 24 * 3_600_000);
+  const email = parsed.data.email.trim().toLowerCase();
+
+  const [created] = await db
+    .insert(workspaceInvites)
+    .values({
+      workspaceId: sess.user.workspaceId,
+      email,
+      role: parsed.data.role,
+      tokenHash,
+      invitedBy: sess.user.id,
+      expiresAt,
+    })
+    .returning({
+      id: workspaceInvites.id,
+      email: workspaceInvites.email,
+      role: workspaceInvites.role,
+      expiresAt: workspaceInvites.expiresAt,
+      acceptedAt: workspaceInvites.acceptedAt,
+      createdAt: workspaceInvites.createdAt,
+    });
+  if (!created) return c.json({ error: "create_failed" }, 500);
+
+  await db.insert(auditEvents).values({
+    workspaceId: sess.user.workspaceId,
+    actorType: "user",
+    actorUserId: sess.user.id,
+    action: "invite.created",
+    resourceType: "invite",
+    resourceId: created.id,
+    metadataJson: { email, role: parsed.data.role },
+  });
+
+  const inviteUrl = `${normalizedWebOrigin(c.env.WEB_ORIGIN)}/invite/${encodeURIComponent(rawToken)}`;
+  return c.json({ invite: created, inviteUrl }, 201);
+});
+
+app.delete("/api/invites/:id", async (c) => {
+  const sess = await getSession(c);
+  if (!sess) return c.json({ error: "unauthorized" }, 401);
+  if (ROLE_RANK[sess.user.role] < ROLE_RANK.admin || !checkCsrf(c, sess.user)) {
+    return c.json({ error: "forbidden" }, 403);
+  }
+  const id = c.req.param("id");
+  if (!isUuid(id)) return c.json({ error: "invalid_id" }, 400);
+  const db = createDb(c.env.DATABASE_URL);
+  const [del] = await db
+    .delete(workspaceInvites)
+    .where(and(eq(workspaceInvites.id, id), eq(workspaceInvites.workspaceId, sess.user.workspaceId)))
+    .returning();
+  return del ? c.json({ ok: true }) : c.json({ error: "not_found" }, 404);
+});
+
+app.post("/api/auth/accept-invite", async (c) => {
+  if (!isOriginAllowed(c.req.header("origin"), c.env.WEB_ORIGIN)) {
+    return c.json({ error: "invalid_origin", message: "Origin mismatch" }, 403);
+  }
+  const limited = rateLimitResponse(c, `invite:${getClientIp(c.req.header.bind(c.req))}`, 15, 15 * 60_000);
+  if (limited) return limited;
+
+  const parsed = z
+    .object({ token: z.string().min(16).max(200), password: z.string().min(8).max(128).optional() })
+    .safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    return c.json({ error: "validation_error", message: "Invalid invite token or password." }, 400);
+  }
+
+  const db = createDb(c.env.DATABASE_URL);
+  const tokenHash = await sha256Hex(parsed.data.token.trim());
+  const now = new Date();
+  const inv = (
+    await db
+      .select({
+        id: workspaceInvites.id,
+        workspaceId: workspaceInvites.workspaceId,
+        workspaceSlug: workspaces.slug,
+        workspaceName: workspaces.name,
+        email: workspaceInvites.email,
+        role: workspaceInvites.role,
+      })
+      .from(workspaceInvites)
+      .innerJoin(workspaces, eq(workspaceInvites.workspaceId, workspaces.id))
+      .where(and(eq(workspaceInvites.tokenHash, tokenHash), isNull(workspaceInvites.acceptedAt), gt(workspaceInvites.expiresAt, now)))
+      .limit(1)
+  )[0];
+  if (!inv) {
+    return c.json({ error: "invalid_invite", message: "This invite link is invalid, already used, or expired." }, 404);
+  }
+
+  let userRow = (await db.select().from(users).where(eq(users.email, inv.email)).limit(1))[0];
+  if (!userRow) {
+    if (!parsed.data.password) {
+      return c.json({ error: "password_required", message: "Choose a password (8+ characters) to finish creating your account." }, 400);
+    }
+    [userRow] = await db
+      .insert(users)
+      .values({ email: inv.email, passwordHash: await hashPasswordWeb(parsed.data.password) })
+      .returning();
+  }
+  if (!userRow) return c.json({ error: "accept_failed" }, 500);
+
+  await db
+    .insert(workspaceMembers)
+    .values({ workspaceId: inv.workspaceId, userId: userRow.id, role: inv.role })
+    .onConflictDoUpdate({ target: [workspaceMembers.workspaceId, workspaceMembers.userId], set: { role: inv.role } });
+  await db.update(workspaceInvites).set({ acceptedAt: now }).where(eq(workspaceInvites.id, inv.id));
+
+  const sessionUser = await createAndSetSession(
+    c,
+    db,
+    { id: userRow.id, email: userRow.email },
+    { workspaceId: inv.workspaceId, workspaceSlug: inv.workspaceSlug, workspaceName: inv.workspaceName, role: inv.role },
+    false
+  );
+  return c.json({ user: sessionUser }, 200);
+});
+
+// GitHub OAuth (cleanly returns 501 when GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET are not configured)
+app.get("/api/auth/oauth/github", async (c) => {
+  const clientId = c.env.GITHUB_CLIENT_ID;
+  const clientSecret = c.env.GITHUB_CLIENT_SECRET;
+  if (!clientId || !clientSecret) {
+    return c.json(
+      {
+        error: "oauth_not_configured",
+        message: "GitHub sign-in is not configured on this deployment (set GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET secrets on the Worker).",
+      },
+      501
+    );
+  }
+  const state = randomToken(24);
+  setCookie(c, "sp_oauth_state", state, {
+    httpOnly: true,
+    sameSite: "Lax",
+    secure: c.env.NODE_ENV === "production",
+    path: "/",
+    maxAge: 600,
+  });
+  const redirectUri = `${normalizedWebOrigin(c.env.WEB_ORIGIN)}/api/auth/oauth/github/callback`;
+  const url = new URL("https://github.com/login/oauth/authorize");
+  url.searchParams.set("client_id", clientId);
+  url.searchParams.set("redirect_uri", redirectUri);
+  url.searchParams.set("scope", "user:email");
+  url.searchParams.set("state", state);
+  return c.redirect(url.toString(), 302);
+});
+
+app.get("/api/auth/oauth/github/callback", async (c) => {
+  const clientId = c.env.GITHUB_CLIENT_ID;
+  const clientSecret = c.env.GITHUB_CLIENT_SECRET;
+  const webOrigin = normalizedWebOrigin(c.env.WEB_ORIGIN);
+  if (!clientId || !clientSecret) {
+    return c.json({ error: "oauth_not_configured", message: "GitHub OAuth credentials are not set." }, 501);
+  }
+  const code = c.req.query("code");
+  const state = c.req.query("state");
+  const expectedState = getCookie(c, "sp_oauth_state");
+  deleteCookie(c, "sp_oauth_state", { path: "/" });
+  if (!code || !state || !expectedState || !timingSafeEqualStr(state, expectedState)) {
+    return c.redirect(`${webOrigin}/login?error=oauth_state_invalid`, 302);
+  }
+
+  try {
+    const tokenRes = await fetch("https://github.com/login/oauth/access_token", {
+      method: "POST",
+      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      body: JSON.stringify({
+        client_id: clientId,
+        client_secret: clientSecret,
+        code,
+        redirect_uri: `${webOrigin}/api/auth/oauth/github/callback`,
+      }),
+      signal: AbortSignal.timeout(5000),
+    });
+    const tokenData = (await tokenRes.json().catch(() => ({}))) as { access_token?: string };
+    if (!tokenData.access_token) {
+      return c.redirect(`${webOrigin}/login?error=oauth_token_failed`, 302);
+    }
+
+    const emailRes = await fetch("https://api.github.com/user/emails", {
+      headers: {
+        Authorization: `Bearer ${tokenData.access_token}`,
+        Accept: "application/vnd.github+json",
+        "User-Agent": "StrataPulse-OAuth/1.0",
+      },
+      signal: AbortSignal.timeout(5000),
+    });
+    const emails = (await emailRes.json().catch(() => [])) as Array<{
+      email: string;
+      primary: boolean;
+      verified: boolean;
+    }>;
+    const primary = emails.find((e) => e.primary && e.verified) ?? emails.find((e) => e.verified);
+    if (!primary?.email) {
+      return c.redirect(`${webOrigin}/login?error=oauth_no_verified_email`, 302);
+    }
+
+    const email = primary.email.trim().toLowerCase();
+    const db = createDb(c.env.DATABASE_URL);
+    let userRow = (await db.select().from(users).where(eq(users.email, email)).limit(1))[0];
+    let membership: { workspaceId: string; workspaceSlug: string; workspaceName: string; role: WorkspaceRole } | undefined;
+
+    if (!userRow) {
+      const randomPass = randomToken(32);
+      [userRow] = await db
+        .insert(users)
+        .values({ email, passwordHash: await hashPasswordWeb(randomPass) })
+        .returning();
+      if (!userRow) return c.redirect(`${webOrigin}/login?error=oauth_signup_failed`, 302);
+      const wsName = `${email.split("@")[0] ?? "user"}'s Workspace`;
+      const [ws] = await db.insert(workspaces).values({ name: wsName, slug: slugify(wsName), isDemo: false }).returning();
+      if (!ws) return c.redirect(`${webOrigin}/login?error=oauth_signup_failed`, 302);
+      const starterKey = await generateApiKeyWeb();
+      await Promise.all([
+        db.insert(workspaceMembers).values({ workspaceId: ws.id, userId: userRow.id, role: "admin" }),
+        db.insert(dashboardPrefs).values({ userId: userRow.id, workspaceId: ws.id, layoutJson: {}, defaultTimeRange: "15m" }),
+        db.insert(apiKeys).values({ workspaceId: ws.id, name: "Default Ingest Key", keyPrefix: starterKey.prefix, keyHash: starterKey.hash, createdBy: userRow.id }),
+      ]);
+      membership = { workspaceId: ws.id, workspaceSlug: ws.slug, workspaceName: ws.name, role: "admin" };
+    } else {
+      membership = (
+        await db
+          .select({ workspaceId: workspaces.id, workspaceSlug: workspaces.slug, workspaceName: workspaces.name, role: workspaceMembers.role })
+          .from(workspaceMembers)
+          .innerJoin(workspaces, eq(workspaceMembers.workspaceId, workspaces.id))
+          .where(eq(workspaceMembers.userId, userRow.id))
+          .limit(1)
+      )[0];
+      if (!membership) return c.redirect(`${webOrigin}/login?error=no_workspace`, 302);
+    }
+
+    await createAndSetSession(c, db, { id: userRow.id, email: userRow.email }, membership, false);
+    return c.redirect(`${webOrigin}/app`, 302);
+  } catch {
+    return c.redirect(`${webOrigin}/login?error=oauth_failed`, 302);
+  }
+});
+
 // Public API-key-authenticated multi-tenant ingest proxy (redacts BEFORE Grafana Cloud Loki!)
 app.post("/api/ingest/:kind", async (c) => {
   const kind = c.req.param("kind");
@@ -450,8 +895,11 @@ app.post("/api/ingest/:kind", async (c) => {
     return c.json({ error: "invalid_api_key", message: "Provide a valid sp_live_ API key." }, 401);
   }
 
-  const db = createDb(c.env.DATABASE_URL);
   const keyHash = await sha256Hex(rawKey);
+  const limited = rateLimitResponse(c, `ingest:${keyHash.slice(0, 16)}`, 300, 60_000);
+  if (limited) return limited;
+
+  const db = createDb(c.env.DATABASE_URL);
   const found = (
     await db
       .select({ keyId: apiKeys.id, workspaceSlug: workspaces.slug })
@@ -1210,6 +1658,89 @@ app.delete("/api/alert-rules/:id", async (c) => {
   return del ? c.json({ ok: true }) : c.json({ error: "not_found" }, 404);
 });
 
+// Maintenance windows / alert silences
+app.get("/api/silences", async (c) => {
+  const sess = await getSession(c);
+  if (!sess) return c.json({ error: "unauthorized" }, 401);
+  const db = createDb(c.env.DATABASE_URL);
+  const rows = await db
+    .select({
+      id: alertSilences.id,
+      serviceId: alertSilences.serviceId,
+      serviceName: services.name,
+      reason: alertSilences.reason,
+      startsAt: alertSilences.startsAt,
+      endsAt: alertSilences.endsAt,
+      createdAt: alertSilences.createdAt,
+    })
+    .from(alertSilences)
+    .leftJoin(services, eq(alertSilences.serviceId, services.id))
+    .where(and(eq(alertSilences.workspaceId, sess.user.workspaceId), gt(alertSilences.endsAt, new Date())))
+    .orderBy(desc(alertSilences.endsAt))
+    .limit(50)
+    .catch(() => []);
+  return c.json({ silences: rows });
+});
+
+app.post("/api/silences", async (c) => {
+  const sess = await getSession(c);
+  if (!sess) return c.json({ error: "unauthorized" }, 401);
+  if (ROLE_RANK[sess.user.role] < ROLE_RANK.operator || !checkCsrf(c, sess.user)) {
+    return c.json({ error: "forbidden" }, 403);
+  }
+  const parsed = z
+    .object({
+      serviceId: z.string().uuid().nullable().optional(),
+      reason: z.string().trim().min(2).max(160).default("Scheduled maintenance"),
+      durationMinutes: z.number().int().min(5).max(7 * 24 * 60).default(60),
+    })
+    .safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: "validation_error", message: "Invalid maintenance window." }, 400);
+
+  const db = createDb(c.env.DATABASE_URL);
+  if (parsed.data.serviceId) {
+    const svc = (
+      await db
+        .select({ id: services.id })
+        .from(services)
+        .where(and(eq(services.id, parsed.data.serviceId), eq(services.workspaceId, sess.user.workspaceId)))
+        .limit(1)
+    )[0];
+    if (!svc) return c.json({ error: "not_found", message: "Service not found." }, 404);
+  }
+
+  const startsAt = new Date();
+  const endsAt = new Date(startsAt.getTime() + parsed.data.durationMinutes * 60_000);
+  const [created] = await db
+    .insert(alertSilences)
+    .values({
+      workspaceId: sess.user.workspaceId,
+      serviceId: parsed.data.serviceId ?? null,
+      reason: parsed.data.reason,
+      startsAt,
+      endsAt,
+      createdBy: sess.user.id,
+    })
+    .returning();
+  return created ? c.json({ silence: created }, 201) : c.json({ error: "create_failed" }, 500);
+});
+
+app.delete("/api/silences/:id", async (c) => {
+  const sess = await getSession(c);
+  if (!sess) return c.json({ error: "unauthorized" }, 401);
+  if (ROLE_RANK[sess.user.role] < ROLE_RANK.operator || !checkCsrf(c, sess.user)) {
+    return c.json({ error: "forbidden" }, 403);
+  }
+  const id = c.req.param("id");
+  if (!isUuid(id)) return c.json({ error: "invalid_id" }, 400);
+  const db = createDb(c.env.DATABASE_URL);
+  const [del] = await db
+    .delete(alertSilences)
+    .where(and(eq(alertSilences.id, id), eq(alertSilences.workspaceId, sess.user.workspaceId)))
+    .returning();
+  return del ? c.json({ ok: true }) : c.json({ error: "not_found" }, 404);
+});
+
 app.get("/api/incidents", async (c) => {
   const sess = await getSession(c);
   if (!sess) return c.json({ error: "unauthorized" }, 401);
@@ -1471,6 +2002,8 @@ app.post("/api/notifications/channels/:id/test", async (c) => {
   if (ROLE_RANK[sess.user.role] < ROLE_RANK.admin || !checkCsrf(c, sess.user)) {
     return c.json({ error: "forbidden" }, 403);
   }
+  const limited = rateLimitResponse(c, `notify-test:${sess.user.id}`, 10, 60_000);
+  if (limited) return limited;
   const id = c.req.param("id");
   if (!isUuid(id)) return c.json({ error: "invalid_id" }, 400);
   const db = createDb(c.env.DATABASE_URL);
@@ -1620,10 +2153,16 @@ app.get("/api/public/status/:slug", async (c) => {
     };
   });
 
-  const hasOpenIncident = incRows.some((i) => i.status !== "resolved");
+  const hasCriticalIncident = incRows.some((i) => i.status !== "resolved" && i.severity === "critical");
+  const hasWarningIncident = incRows.some((i) => i.status !== "resolved" && i.severity === "warning");
   const hasOutage = serviceList.some((s) => s.status === "outage");
   const hasDegraded = serviceList.some((s) => s.status === "degraded");
-  const overall = hasOutage || hasOpenIncident ? "major_outage" : hasDegraded ? "degraded" : "operational";
+  const overall =
+    hasOutage || hasCriticalIncident
+      ? "major_outage"
+      : hasDegraded || hasWarningIncident
+        ? "degraded"
+        : "operational";
 
   return c.json(
     {

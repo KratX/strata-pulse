@@ -24,6 +24,7 @@ export interface ConsoleCacheSnapshot {
   logs: LogEntry[];
   pipelineHealth: PipelineHealth | null;
   lastMetricTs: string | null;
+  metricsSource: "live" | "demo-synthetic" | null;
 }
 
 export function clearWorkspaceCache(): void {

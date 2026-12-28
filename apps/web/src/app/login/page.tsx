@@ -54,6 +54,27 @@ export default function LoginPage() {
     }
   }
 
+  async function handleGithubOAuth() {
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/auth/oauth/github", { redirect: "manual" });
+      if (res.status === 501) {
+        const body = (await res.json().catch(() => ({}))) as { message?: string };
+        setError(
+          body.message ??
+            "GitHub OAuth is not configured on this deployment yet. Use email/password or the live demo."
+        );
+        return;
+      }
+      window.location.href = "/api/auth/oauth/github";
+    } catch {
+      window.location.href = "/api/auth/oauth/github";
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <div className="min-h-screen bg-[var(--paper)] text-[var(--ink)]">
       <SiteNav />
@@ -81,7 +102,15 @@ export default function LoginPage() {
             />
           </label>
           <label className="flex flex-col gap-1.5 text-sm text-[var(--ink)]">
-            Password
+            <span className="flex items-center justify-between">
+              Password
+              <Link
+                href="/forgot-password"
+                className="text-xs font-normal text-[var(--accent-strong)] hover:underline"
+              >
+                Forgot password?
+              </Link>
+            </span>
             <input
               type="password"
               required
@@ -96,14 +125,24 @@ export default function LoginPage() {
           {error ? <p className="text-sm text-[#f0a5a5]">{error}</p> : null}
         </form>
 
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => void enterDemo()}
-          className="ts-button-secondary w-full disabled:opacity-60"
-        >
-          Open live demo
-        </button>
+        <div className="flex flex-col gap-2.5">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void handleGithubOAuth()}
+            className="ts-button-secondary w-full disabled:opacity-60"
+          >
+            Continue with GitHub
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void enterDemo()}
+            className="ts-button-secondary w-full disabled:opacity-60"
+          >
+            Open live demo
+          </button>
+        </div>
 
         <p className="text-center text-sm text-[var(--ink-muted)]">
           Need a workspace?{" "}

@@ -64,6 +64,9 @@ function HighlightedText({ text, query }: { text: string; query: string }) {
   );
 }
 
+const ROW_HEIGHT = 28;
+const OVERSCAN = 12;
+
 export function LogExplorer({
   logs,
   paused,
@@ -85,26 +88,11 @@ export function LogExplorer({
 }: LogExplorerProps) {
   const [selected, setSelected] = useState<LogEntry | null>(null);
   const [copiedJson, setCopiedJson] = useState(false);
+  const [activeRowIdx, setActiveRowIdx] = useState<number>(-1);
+  const [scrollTop, setScrollTop] = useState(0);
+  const [viewportHeight, setViewportHeight] = useState(288);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
-
-  // Keyboard shortcuts: "/" focuses search, "Esc" closes detail drawer
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      const isInput =
-        target?.tagName === "INPUT" ||
-        target?.tagName === "TEXTAREA" ||
-        target?.tagName === "SELECT";
-      if (e.key === "/" && !isInput) {
-        e.preventDefault();
-        searchInputRef.current?.focus();
-      } else if (e.key === "Escape" && selected) {
-        setSelected(null);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [selected]);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -120,6 +108,78 @@ export function LogExplorer({
     });
   }, [logs, search, severityFilter]);
 
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    setViewportHeight(el.clientHeight || 288);
+    const ro = new ResizeObserver(() => {
+      setViewportHeight(el.clientHeight || 288);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [filtered.length]);
+
+  useEffect(() => {
+    setActiveRowIdx((prev) => (prev >= filtered.length ? Math.max(-1, filtered.length - 1) : prev));
+  }, [filtered.length]);
+
+  // Keyboard shortcuts: "/" focuses search, "j"/"k" moves rows, "Enter" opens drawer, "Esc" closes drawer
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isInput =
+        target?.tagName === "INPUT" ||
+        target?.tagName === "TEXTAREA" ||
+        target?.tagName === "SELECT";
+      if (e.key === "/" && !isInput) {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      } else if (e.key === "Escape" && selected) {
+        setSelected(null);
+      } else if (!isInput && !selected && filtered.length > 0 && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (e.key === "j") {
+          e.preventDefault();
+          setActiveRowIdx((prev) => {
+            const next = Math.min(filtered.length - 1, prev + 1);
+            const el = scrollRef.current;
+            if (el) {
+              const rowTop = next * ROW_HEIGHT;
+              if (rowTop + ROW_HEIGHT > el.scrollTop + el.clientHeight - 32) {
+                el.scrollTop = Math.max(0, rowTop - el.clientHeight + ROW_HEIGHT + 36);
+              }
+            }
+            return next;
+          });
+        } else if (e.key === "k") {
+          e.preventDefault();
+          setActiveRowIdx((prev) => {
+            const next = Math.max(0, prev <= 0 ? 0 : prev - 1);
+            const el = scrollRef.current;
+            if (el) {
+              const rowTop = next * ROW_HEIGHT;
+              if (rowTop < el.scrollTop) {
+                el.scrollTop = rowTop;
+              }
+            }
+            return next;
+          });
+        } else if (e.key === "Enter" && activeRowIdx >= 0 && filtered[activeRowIdx]) {
+          e.preventDefault();
+          setSelected(filtered[activeRowIdx]);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [selected, filtered, activeRowIdx]);
+
+  const startIdx = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN);
+  const visibleCount = Math.ceil(viewportHeight / ROW_HEIGHT) + OVERSCAN * 2;
+  const endIdx = Math.min(filtered.length, startIdx + visibleCount);
+  const topSpacer = startIdx * ROW_HEIGHT;
+  const bottomSpacer = Math.max(0, (filtered.length - endIdx) * ROW_HEIGHT);
+  const visibleRows = filtered.slice(startIdx, endIdx);
+
   return (
     <section className="sp-card flex min-w-0 flex-col overflow-hidden">
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--hairline)] px-4 py-3">
@@ -127,6 +187,9 @@ export function LogExplorer({
           <h2 className="text-sm font-medium text-[var(--ink)]">Structured logs</h2>
           <span className="font-mono text-xs text-[var(--ink-faint)]">
             {filtered.length} rows
+          </span>
+          <span className="hidden text-[10px] text-[var(--ink-faint)] lg:inline">
+            j/k · Enter · /
           </span>
           {paused ? (
             <span className="text-xs font-medium text-[#edd09d]">
@@ -233,9 +296,13 @@ export function LogExplorer({
           No log events match the current filters.
         </div>
       ) : (
-        <div className="max-h-72 min-w-0 overflow-y-auto overflow-x-hidden font-mono text-xs">
+        <div
+          ref={scrollRef}
+          onScroll={(e) => setScrollTop((e.currentTarget as HTMLDivElement).scrollTop)}
+          className="max-h-72 min-w-0 overflow-y-auto overflow-x-hidden font-mono text-xs"
+        >
           <table className="w-full table-fixed border-collapse text-left">
-            <thead className="sticky top-0 bg-slate-900/95 text-[10px] uppercase tracking-wider text-slate-500">
+            <thead className="sticky top-0 z-10 bg-slate-900/95 text-[10px] uppercase tracking-wider text-slate-500">
               <tr>
                 <th className="w-20 px-2.5 py-2 sm:w-24 sm:px-3">Time</th>
                 <th className="w-14 px-1.5 py-2 sm:w-16 sm:px-2">Sev</th>
@@ -246,40 +313,94 @@ export function LogExplorer({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/60">
-              {filtered.map((entry) => (
-                <tr
-                  key={`${entry.event_id}-${entry.ts_ns}`}
-                  onClick={() => setSelected(entry)}
-                  tabIndex={0}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") setSelected(entry);
-                  }}
-                  className="cursor-pointer hover:bg-slate-800/50 focus:bg-slate-800/60 focus:outline-none"
-                >
-                  <td className="truncate whitespace-nowrap px-2.5 py-1.5 text-slate-400 sm:px-3">
-                    {entry.ts.slice(11, 23)}
-                  </td>
-                  <td className="overflow-hidden px-1.5 py-1.5 sm:px-2">
-                    <span
-                      className={`inline-block rounded border px-1.5 py-0.5 text-[10px] font-semibold uppercase ${SEV_STYLES[entry.severity]}`}
-                    >
-                      {entry.severity}
-                    </span>
-                  </td>
-                  <td className="hidden truncate px-2 py-1.5 text-sky-300 sm:table-cell" title={entry.service}>
-                    {entry.service}
-                  </td>
-                  <td className="hidden truncate whitespace-nowrap px-2 py-1.5 text-slate-400 md:table-cell">
-                    {entry.region}
-                  </td>
-                  <td className="truncate px-2.5 py-1.5 text-slate-200 sm:px-3">
-                    <HighlightedText text={entry.msg} query={search} />
-                  </td>
-                  <td className="truncate whitespace-nowrap px-2 py-1.5 text-right text-slate-400 sm:px-3">
-                    {entry.duration_ms !== undefined ? `${entry.duration_ms}ms` : "—"}
-                  </td>
+              {topSpacer > 0 ? (
+                <tr aria-hidden="true">
+                  <td colSpan={6} style={{ height: `${topSpacer}px`, padding: 0 }} />
                 </tr>
-              ))}
+              ) : null}
+              {visibleRows.map((entry, localIdx) => {
+                const rowIdx = startIdx + localIdx;
+                const isActive = rowIdx === activeRowIdx;
+                return (
+                  <tr
+                    key={`${entry.event_id}-${entry.ts_ns}`}
+                    style={{ height: `${ROW_HEIGHT}px` }}
+                    onClick={() => {
+                      setActiveRowIdx(rowIdx);
+                      setSelected(entry);
+                    }}
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") setSelected(entry);
+                    }}
+                    className={`cursor-pointer focus:outline-none ${
+                      isActive
+                        ? "bg-sky-500/15 ring-1 ring-inset ring-sky-500/40"
+                        : "hover:bg-slate-800/50 focus:bg-slate-800/60"
+                    }`}
+                  >
+                    <td className="truncate whitespace-nowrap px-2.5 py-1 text-slate-400 sm:px-3">
+                      {entry.ts.slice(11, 23)}
+                    </td>
+                    <td className="overflow-hidden px-1.5 py-1 sm:px-2">
+                      <button
+                        type="button"
+                        title={`Filter severity: ${entry.severity}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onSeverityChange(severityFilter === entry.severity ? "" : entry.severity);
+                        }}
+                        className={`inline-block rounded border px-1.5 py-0.5 text-[10px] font-semibold uppercase hover:brightness-125 ${SEV_STYLES[entry.severity]}`}
+                      >
+                        {entry.severity}
+                      </button>
+                    </td>
+                    <td className="hidden truncate px-2 py-1 sm:table-cell" title={entry.service}>
+                      {onFilterService ? (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onFilterService(entry.service);
+                          }}
+                          className="truncate text-sky-300 hover:underline"
+                        >
+                          {entry.service}
+                        </button>
+                      ) : (
+                        <span className="text-sky-300">{entry.service}</span>
+                      )}
+                    </td>
+                    <td className="hidden truncate whitespace-nowrap px-2 py-1 md:table-cell">
+                      {onFilterRegion ? (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onFilterRegion(entry.region);
+                          }}
+                          className="text-slate-400 hover:text-sky-200 hover:underline"
+                        >
+                          {entry.region}
+                        </button>
+                      ) : (
+                        <span className="text-slate-400">{entry.region}</span>
+                      )}
+                    </td>
+                    <td className="truncate px-2.5 py-1 text-slate-200 sm:px-3">
+                      <HighlightedText text={entry.msg} query={search} />
+                    </td>
+                    <td className="truncate whitespace-nowrap px-2 py-1 text-right text-slate-400 sm:px-3">
+                      {entry.duration_ms !== undefined ? `${entry.duration_ms}ms` : "—"}
+                    </td>
+                  </tr>
+                );
+              })}
+              {bottomSpacer > 0 ? (
+                <tr aria-hidden="true">
+                  <td colSpan={6} style={{ height: `${bottomSpacer}px`, padding: 0 }} />
+                </tr>
+              ) : null}
             </tbody>
           </table>
           {nextCursor && onLoadMore ? (

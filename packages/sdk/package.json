@@ -1,0 +1,23 @@
+{
+  "name": "@stratapulse/sdk",
+  "version": "0.1.0",
+  "description": "Zero-dependency telemetry & structured logging SDK for StrataPulse",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": ["dist", "README.md"],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@stratapulse/config": "workspace:*",
+    "typescript": "^5.8.2"
+  }
+}

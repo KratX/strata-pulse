@@ -36,6 +36,30 @@ export default function DocsPage() {
             </ol>
           </section>
 
+          <section id="sdk" className="space-y-4 border-t border-[var(--hairline)] pt-10">
+            <h2 className="text-2xl font-medium text-[var(--ink)]">TypeScript SDK (@stratapulse/sdk)</h2>
+            <p>
+              Use the zero-dependency <code className="text-[var(--ink)]">@stratapulse/sdk</code>{" "}
+              workspace package (<code className="text-[var(--ink)]">packages/sdk</code>) in any
+              Node.js 20+, Cloudflare Workers, or edge backend to emit structured logs, capture
+              exceptions, and wrap <code className="text-[var(--ink)]">fetch()</code>.
+            </p>
+            <pre className="whitespace-pre-wrap break-all rounded-xl border border-[var(--hairline)] bg-[#080d14] p-5 font-mono text-[12.5px] leading-6 text-[#c7dae6] sm:break-words">
+{`import { createPulse } from "@stratapulse/sdk";
+
+const pulse = createPulse({
+  apiKey: process.env.STRATAPULSE_API_KEY!, // sp_live_... (server-side only)
+  endpoint: "https://strata-pulse-mu.vercel.app",
+  service: "checkout-api",
+  environment: "prod",
+  region: "us-east",
+});
+
+await pulse.info("Order processed", { status: 200, duration_ms: 42 });
+const trackedFetch = pulse.wrapFetch(fetch);`}
+            </pre>
+          </section>
+
           <section id="otlp" className="space-y-4 border-t border-[var(--hairline)] pt-10">
             <h2 className="text-2xl font-medium text-[var(--ink)]">Send logs over HTTP</h2>
             <p>

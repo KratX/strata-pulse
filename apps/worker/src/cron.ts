@@ -1,7 +1,7 @@
-import { and, eq, inArray, lt } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, lt, lte, or } from "drizzle-orm";
 import type { WorkerEnv } from "./env.js";
 import { isTrue } from "./env.js";
-import { alertRules, auditEvents, createDb, incidents, probeResults, probes, services, workspaces } from "./db.js";
+import { alertRules, alertSilences, auditEvents, createDb, incidents, probeResults, probes, services, workspaces } from "./db.js";
 import { grafanaLokiPush, grafanaOtlpPushMetrics, grafanaPromQuery } from "./lib/grafana.js";
 import { dispatchWorkspaceNotifications } from "./lib/notify.js";
 import { isSyntheticDemoEndpoint, seedAndTickDemoTelemetry } from "./lib/demo.js";
@@ -13,6 +13,31 @@ function isBreached(value: number, op: "gt" | "gte" | "lt" | "lte", threshold: n
   if (op === "gte") return value >= threshold;
   if (op === "lt") return value < threshold;
   return value <= threshold;
+}
+
+async function isServiceSilenced(
+  db: ReturnType<typeof createDb>,
+  workspaceId: string,
+  serviceId: string,
+  now: Date
+): Promise<boolean> {
+  try {
+    const active = await db
+      .select({ id: alertSilences.id })
+      .from(alertSilences)
+      .where(
+        and(
+          eq(alertSilences.workspaceId, workspaceId),
+          lte(alertSilences.startsAt, now),
+          gt(alertSilences.endsAt, now),
+          or(isNull(alertSilences.serviceId), eq(alertSilences.serviceId, serviceId))
+        )
+      )
+      .limit(1);
+    return active.length > 0;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -260,13 +285,16 @@ export async function runScheduledChecks(env: WorkerEnv): Promise<void> {
               resourceId: created.id,
               metadataJson: { ruleId: rule.id, observed },
             });
-            await dispatchWorkspaceNotifications(db, rule.workspaceId, {
-              eventType: "incident.opened",
-              title: `[${rule.severity.toUpperCase()}] ${serviceName}: ${rule.name}`,
-              summary: created.summary,
-              severity: rule.severity,
-              timestamp: now.toISOString(),
-            });
+            const silenced = await isServiceSilenced(db, rule.workspaceId, rule.serviceId, now);
+            if (!silenced) {
+              await dispatchWorkspaceNotifications(db, rule.workspaceId, {
+                eventType: "incident.opened",
+                title: `[${rule.severity.toUpperCase()}] ${serviceName}: ${rule.name}`,
+                summary: created.summary,
+                severity: rule.severity,
+                timestamp: now.toISOString(),
+              });
+            }
           }
         }
       } else {
@@ -307,13 +335,16 @@ export async function runScheduledChecks(env: WorkerEnv): Promise<void> {
             resourceType: "incident",
             resourceId: r.id,
           });
-          await dispatchWorkspaceNotifications(db, rule.workspaceId, {
-            eventType: "incident.resolved",
-            title: `Resolved: ${serviceName} — ${rule.name}`,
-            summary: r.summary,
-            severity: "info",
-            timestamp: now.toISOString(),
-          });
+          const silenced = await isServiceSilenced(db, rule.workspaceId, rule.serviceId, now);
+          if (!silenced) {
+            await dispatchWorkspaceNotifications(db, rule.workspaceId, {
+              eventType: "incident.resolved",
+              title: `Resolved: ${serviceName} — ${rule.name}`,
+              summary: r.summary,
+              severity: "info",
+              timestamp: now.toISOString(),
+            });
+          }
         }
       } else {
         await db
