@@ -1,0 +1,28 @@
+{
+  "name": "@stratapulse/mcp",
+  "version": "0.1.0",
+  "description": "Zero-dependency local stdio MCP bridge for StrataPulse Cloud Observability",
+  "type": "module",
+  "bin": {
+    "stratapulse-mcp": "./dist/index.js"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": ["dist", "README.md"],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "start": "node dist/index.js"
+  },
+  "devDependencies": {
+    "@stratapulse/config": "workspace:*",
+    "@types/node": "^22.13.5",
+    "typescript": "^5.8.2"
+  }
+}

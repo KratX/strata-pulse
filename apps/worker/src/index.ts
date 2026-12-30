@@ -68,6 +68,7 @@ import {
   synthesizeDemoPoint,
 } from "./lib/demo.js";
 import { logqlForTenant, selector } from "./lib/queries.js";
+import { handleMcpRpcMessage, MCP_PROTOCOL_VERSION, MCP_TOOLS } from "./lib/mcp.js";
 import { checkEdgeRateLimit, getClientIp } from "./lib/rate-limit.js";
 import { redactAttributes, redactLogBody } from "./lib/redact.js";
 import { validateProbeUrlEdge } from "./lib/ssrf.js";
@@ -2329,6 +2330,107 @@ app.post("/api/onboarding/sample", async (c) => {
     },
   ]);
   return ok ? c.json({ ok: true, workspaceSlug: sess.user.workspaceSlug }) : c.json({ error: "loki_push_failed" }, 502);
+});
+
+// Remote stateless Streamable HTTP MCP endpoint (`POST /api/mcp`, authenticated with `sp_live_...` API key)
+app.options("/api/mcp", (c) => {
+  return new Response(null, {
+    status: 204,
+    headers: {
+      "Access-Control-Allow-Origin": "*",
+      "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
+      "Access-Control-Allow-Headers": "Content-Type, Authorization, X-API-Key, Mcp-Session-Id",
+    },
+  });
+});
+
+app.get("/api/mcp", (c) => {
+  return c.json({
+    name: "stratapulse-mcp",
+    version: "0.1.0",
+    transport: "streamable-http",
+    protocolVersion: MCP_PROTOCOL_VERSION,
+    endpoint: "/api/mcp",
+    auth: "Authorization: Bearer sp_live_...",
+    toolCount: MCP_TOOLS.length,
+    tools: MCP_TOOLS.map((t) => t.name),
+  });
+});
+
+app.delete("/api/mcp", (c) => c.body(null, 204));
+
+app.post("/api/mcp", async (c) => {
+  const auth = c.req.header("authorization") ?? "";
+  const rawKey = auth.toLowerCase().startsWith("bearer ")
+    ? auth.slice(7).trim()
+    : (c.req.header("x-api-key") ?? "").trim();
+  if (!rawKey.startsWith("sp_live_")) {
+    return c.json(
+      {
+        jsonrpc: "2.0",
+        id: null,
+        error: { code: -32001, message: "Provide a valid Authorization: Bearer sp_live_... API key." },
+      },
+      401
+    );
+  }
+
+  const keyHash = await sha256Hex(rawKey);
+  const limited = rateLimitResponse(c, `mcp:${keyHash.slice(0, 16)}`, 120, 60_000);
+  if (limited) return limited;
+
+  const db = createDb(c.env.DATABASE_URL);
+  const found = (
+    await db
+      .select({
+        apiKeyId: apiKeys.id,
+        workspaceId: workspaces.id,
+        workspaceSlug: workspaces.slug,
+        workspaceName: workspaces.name,
+        isDemo: workspaces.isDemo,
+      })
+      .from(apiKeys)
+      .innerJoin(workspaces, eq(apiKeys.workspaceId, workspaces.id))
+      .where(and(eq(apiKeys.keyHash, keyHash), isNull(apiKeys.revokedAt)))
+      .limit(1)
+  )[0];
+  if (!found) {
+    return c.json(
+      {
+        jsonrpc: "2.0",
+        id: null,
+        error: { code: -32001, message: "Invalid or revoked API key." },
+      },
+      401
+    );
+  }
+
+  const body = await c.req.json().catch(() => null);
+  if (!body || typeof body !== "object") {
+    return c.json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, 400);
+  }
+
+  void db
+    .update(apiKeys)
+    .set({ lastUsedAt: new Date() })
+    .where(eq(apiKeys.id, found.apiKeyId))
+    .catch(() => {});
+
+  if (Array.isArray(body)) {
+    const responses = (
+      await Promise.all(
+        body.slice(0, 20).map((item) =>
+          handleMcpRpcMessage(db, c.env, found, item as Record<string, unknown>)
+        )
+      )
+    ).filter((r): r is Record<string, unknown> => r !== null);
+    if (responses.length === 0) return c.body(null, 202);
+    return c.json(responses, 200);
+  }
+
+  const response = await handleMcpRpcMessage(db, c.env, found, body as Record<string, unknown>);
+  if (response === null) return c.body(null, 202);
+  return c.json(response, 200);
 });
 
 export default {

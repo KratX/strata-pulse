@@ -33,6 +33,9 @@
   - Self-serve signup, login, **1-click live demo**, anti-enumeration password reset (`/forgot-password`, `/reset-password`), single-use 7-day workspace invite links (`/invite/[token]`, enforces existing-account password/session proof), and optional GitHub OAuth.
 - **Zero-Dependency TypeScript SDK (`@stratapulse/sdk`)**
   - Located at [`packages/sdk`](packages/sdk) — server-side OTLP/HTTP JSON logger with `log()`, `debug()`, `info()`, `warn()`, `error()`, `captureError()`, `wrapFetch()`, and bounded retry batching.
+- **Model Context Protocol (MCP) Server (`POST /api/mcp` & `@stratapulse/mcp`)**
+  - Stateless remote Streamable HTTP MCP endpoint right inside `apps/worker` (`POST /api/mcp`, authenticated via `sp_live_...` key, `120/min` rate-limited) **plus** a zero-dependency local `stdio` bridge at [`packages/mcp`](packages/mcp).
+  - Exposes 9 read tools (`get_workspace_status`, `list_services`, `list_probes`, `get_latency_metrics`, `get_throughput_metrics`, `query_logs`, `list_incidents`, `list_alert_rules`, `list_silences`) and 3 safe action tools (`run_probe_now`, `acknowledge_incident`, `create_silence`).
 
 ---
 
@@ -134,6 +137,7 @@ apps/
 packages/
   contracts/  Shared Zod schemas, constants, quotas, and PromQL step helpers
   sdk/        Zero-dependency @stratapulse/sdk logging & telemetry client
+  mcp/        Zero-dependency @stratapulse/mcp local stdio MCP bridge
   config/     Shared TypeScript base configuration
 telemetry/
   prober/     Local fault-injectable HTTP probe target harness

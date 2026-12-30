@@ -130,6 +130,46 @@ Content-Type: application/json
             </p>
           </section>
 
+          <section id="mcp" className="space-y-4 border-t border-[var(--hairline)] pt-10">
+            <h2 className="text-2xl font-medium text-[var(--ink)]">MCP Server (AI Agents)</h2>
+            <p>
+              Connect AI assistants (Antigravity, Claude Code, Cursor, etc.) to your workspace via
+              StrataPulse&apos;s stateless remote MCP endpoint{" "}
+              <code className="text-[var(--ink)]">POST /api/mcp</code> or the zero-dependency local{" "}
+              <code className="text-[var(--ink)]">@stratapulse/mcp</code> stdio bridge in{" "}
+              <code className="text-[var(--ink)]">packages/mcp</code>. Authenticate with your{" "}
+              <code className="text-[var(--ink)]">sp_live_...</code> API key.
+            </p>
+            <pre className="whitespace-pre-wrap break-all rounded-xl border border-[var(--hairline)] bg-[#080d14] p-5 font-mono text-[12.5px] leading-6 text-[#c7dae6] sm:break-words">
+{`{
+  "mcpServers": {
+    "stratapulse": {
+      "url": "https://stratapulse-api.kartikrawat9.workers.dev/api/mcp",
+      "headers": {
+        "Authorization": "Bearer sp_live_YOUR_KEY"
+      }
+    }
+  }
+}`}
+            </pre>
+            <p className="text-sm">
+              <strong>Read tools:</strong>{" "}
+              <code className="text-[var(--ink)]">get_workspace_status</code>,{" "}
+              <code className="text-[var(--ink)]">list_services</code>,{" "}
+              <code className="text-[var(--ink)]">list_probes</code>,{" "}
+              <code className="text-[var(--ink)]">get_latency_metrics</code>,{" "}
+              <code className="text-[var(--ink)]">get_throughput_metrics</code>,{" "}
+              <code className="text-[var(--ink)]">query_logs</code>,{" "}
+              <code className="text-[var(--ink)]">list_incidents</code>,{" "}
+              <code className="text-[var(--ink)]">list_alert_rules</code>,{" "}
+              <code className="text-[var(--ink)]">list_silences</code>.{" "}
+              <strong>Action tools:</strong>{" "}
+              <code className="text-[var(--ink)]">run_probe_now</code>,{" "}
+              <code className="text-[var(--ink)]">acknowledge_incident</code>,{" "}
+              <code className="text-[var(--ink)]">create_silence</code>.
+            </p>
+          </section>
+
           <section id="alerts" className="space-y-4 border-t border-[var(--hairline)] pt-10">
             <h2 className="text-2xl font-medium text-[var(--ink)]">Alert evaluation</h2>
             <p>

@@ -146,6 +146,18 @@ importers:
         specifier: ^5.8.2
         version: 5.9.3
 
+  packages/mcp:
+    devDependencies:
+      '@stratapulse/config':
+        specifier: workspace:*
+        version: link:../config
+      '@types/node':
+        specifier: ^22.13.5
+        version: 22.20.8
+      typescript:
+        specifier: ^5.8.2
+        version: 5.9.3
+
   packages/sdk:
     devDependencies:
       '@stratapulse/config':
