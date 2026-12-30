@@ -8,7 +8,10 @@ const baseUrl = (
   .trim()
   .replace(/\/+$/, "");
 const mcpUrl = baseUrl.endsWith("/api/mcp") ? baseUrl : `${baseUrl}/api/mcp`;
-const timeoutMs = Math.max(2_000, Math.min(30_000, Number(process.env.STRATAPULSE_TIMEOUT_MS ?? 15_000)));
+const rawTimeout = Number(process.env.STRATAPULSE_TIMEOUT_MS ?? 15_000);
+const timeoutMs = Number.isFinite(rawTimeout)
+  ? Math.max(2_000, Math.min(30_000, rawTimeout))
+  : 15_000;
 
 if (!apiKey.startsWith("sp_live_")) {
   process.stderr.write(
@@ -54,6 +57,7 @@ async function forwardLine(line: string): Promise<void> {
 
     const text = await res.text();
     if (!res.ok) {
+      if (isNotification) return;
       writeOut({
         jsonrpc: "2.0",
         id: Array.isArray(parsed) ? null : (parsed.id ?? null),

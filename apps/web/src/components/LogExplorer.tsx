@@ -347,7 +347,7 @@ export function LogExplorer({
                     }}
                     tabIndex={0}
                     onKeyDown={(e) => {
-                      if (e.key === "Enter") setSelected(entry);
+                      if (e.key === "Enter" && e.target === e.currentTarget) setSelected(entry);
                     }}
                     className={`box-border cursor-pointer overflow-hidden focus:outline-none ${
                       isActive

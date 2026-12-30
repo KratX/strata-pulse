@@ -136,6 +136,7 @@ export async function deliverToChannel(
     statusCode = res.status;
     ok = res.status >= 200 && res.status < 300;
     if (!ok) errorMessage = `HTTP ${res.status}`;
+    await res.body?.cancel().catch(() => {});
   } catch (err) {
     errorMessage = err instanceof Error ? err.message : "Delivery failed";
   }

@@ -92,8 +92,8 @@ export function createPulse(config: PulseConfig): PulseClient {
   let inFlight: Promise<boolean> | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
 
-  async function sendRecords(records: QueuedRecord[]): Promise<boolean> {
-    if (records.length === 0) return true;
+  async function sendRecords(records: QueuedRecord[]): Promise<{ ok: boolean; transient: boolean }> {
+    if (records.length === 0) return { ok: true, transient: false };
     try {
       const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
       const t = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
@@ -110,13 +110,14 @@ export function createPulse(config: PulseConfig): PulseClient {
         if (!res.ok && !silent) {
           throw new Error(`StrataPulse ingest failed with HTTP ${res.status}`);
         }
-        return res.ok;
+        const transient = !res.ok && (res.status >= 500 || res.status === 429);
+        return { ok: res.ok, transient };
       } finally {
         if (t !== null) clearTimeout(t);
       }
     } catch (err) {
       if (!silent) throw err;
-      return false;
+      return { ok: false, transient: true };
     }
   }
 
@@ -131,14 +132,14 @@ export function createPulse(config: PulseConfig): PulseClient {
     if (queue.length === 0) return true;
     const batch = queue.splice(0, queue.length);
     inFlight = sendRecords(batch)
-      .then((ok) => {
-        if (!ok && silent) {
-          // Requeue failed batch (bounded) so transient network blips do not drop logs.
+      .then((res) => {
+        if (!res.ok && res.transient && silent) {
+          // Requeue only transient errors (5xx/429/network); never snowball permanent 4xx.
           const merged = [...batch, ...queue];
           queue.length = 0;
           queue.push(...merged.slice(Math.max(0, merged.length - maxQueueSize)));
         }
-        return ok;
+        return res.ok;
       })
       .finally(() => {
         inFlight = null;
@@ -189,9 +190,9 @@ export function createPulse(config: PulseConfig): PulseClient {
     const name = err instanceof Error ? err.name : "Error";
     const stack = err instanceof Error && err.stack ? err.stack.split("\n").slice(0, 6).join("\n") : undefined;
     return log("error", message, {
+      ...(meta ?? {}),
       error_name: name,
       ...(stack ? { stack } : {}),
-      ...(meta ?? {}),
     });
   }
 

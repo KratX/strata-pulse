@@ -92,6 +92,7 @@ export default function SettingsPage() {
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRole, setInviteRole] = useState<WorkspaceRole>("operator");
   const [createdInviteUrl, setCreatedInviteUrl] = useState<string | null>(null);
+  const [createdInviteId, setCreatedInviteId] = useState<string | null>(null);
 
   const wsInfoRef = useRef<WorkspaceInfo | null>(wsInfo);
   const keysRef = useRef<ApiKeyRow[]>(keys);
@@ -268,19 +269,25 @@ export default function SettingsPage() {
   async function createInvite(e: React.FormEvent) {
     e.preventDefault();
     setCreatedInviteUrl(null);
+    setCreatedInviteId(null);
     const res = await fetch("/api/invites", {
       method: "POST",
       credentials: "include",
       headers: { "Content-Type": "application/json", "X-CSRF-Token": user.csrfToken },
       body: JSON.stringify({ email: inviteEmail, role: inviteRole }),
     });
-    const body = (await res.json().catch(() => ({}))) as { inviteUrl?: string; message?: string };
+    const body = (await res.json().catch(() => ({}))) as {
+      invite?: { id?: string };
+      inviteUrl?: string;
+      message?: string;
+    };
     if (!res.ok) {
       showToast(body.message ?? `Failed to create invite (HTTP ${res.status}).`, "error");
       return;
     }
     setInviteEmail("");
     setCreatedInviteUrl(body.inviteUrl ?? null);
+    setCreatedInviteId(body.invite?.id ?? null);
     showToast("Invite link created (valid for 7 days).", "success");
     await load();
   }
@@ -292,6 +299,10 @@ export default function SettingsPage() {
       headers: { "X-CSRF-Token": user.csrfToken },
     });
     if (res.ok) {
+      if (createdInviteId === id) {
+        setCreatedInviteUrl(null);
+        setCreatedInviteId(null);
+      }
       showToast("Invite revoked.", "success");
       await load();
     } else {

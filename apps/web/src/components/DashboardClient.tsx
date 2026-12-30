@@ -511,6 +511,8 @@ export function DashboardClient() {
       const res = await fetch(`/api/logs?${qs.toString()}`, { credentials: "include" });
       if (res.ok) {
         const d = (await res.json()) as { logs: LogEntry[]; nextCursor?: string | null };
+        seenEventIdsRef.current.clear();
+        for (const l of d.logs) seenEventIdsRef.current.add(l.event_id);
         setLogs(d.logs);
         setNextLogCursor(d.nextCursor ?? null);
       }

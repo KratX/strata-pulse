@@ -7,12 +7,20 @@ function isPrivateIpv4(ip: string): boolean {
     return true;
   }
   const [a, b] = parts;
+  if (a === undefined || b === undefined) return true;
   if (a === 0 || a === 10 || a === 127) return true;
   if (a === 169 && b === 254) return true; // Cloud metadata / link-local
-  if (a === 172 && b !== undefined && b >= 16 && b <= 31) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
   if (a === 192 && b === 168) return true;
-  if (a === 100 && b !== undefined && b >= 64 && b <= 127) return true; // CGNAT
+  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
+  if (a >= 224) return true; // 224.0.0.0/4 multicast, 240.0.0.0/4 reserved, 255.255.255.255 broadcast
   return false;
+}
+
+function hexPairToIpv4(hiHex: string, loHex: string): string {
+  const hi = parseInt(hiHex, 16);
+  const lo = parseInt(loHex, 16);
+  return `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
 }
 
 function isPrivateIpv6(ip: string): boolean {
@@ -27,15 +35,25 @@ function isPrivateIpv6(ip: string): boolean {
   ) {
     return true; // link-local fe80::/10
   }
+  // Transition ranges that can embed arbitrary IPv4 addresses (6to4, Teredo, NAT64)
+  if (lower.startsWith("2002:") || lower.startsWith("2001:0000:") || lower.startsWith("2001:0:") || lower.startsWith("64:ff9b:")) {
+    return true;
+  }
   const mappedDotted = lower.match(/(?:^|:)ffff:(\d{1,3}(?:\.\d{1,3}){3})$/);
   if (mappedDotted && mappedDotted[1]) {
     return isPrivateIpv4(mappedDotted[1]);
   }
   const mappedHex = lower.match(/(?:^|:)ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
   if (mappedHex && mappedHex[1] && mappedHex[2]) {
-    const hi = parseInt(mappedHex[1], 16);
-    const lo = parseInt(mappedHex[2], 16);
-    return isPrivateIpv4(`${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`);
+    return isPrivateIpv4(hexPairToIpv4(mappedHex[1], mappedHex[2]));
+  }
+  const compatDotted = lower.match(/^::(\d{1,3}(?:\.\d{1,3}){3})$/);
+  if (compatDotted && compatDotted[1]) {
+    return isPrivateIpv4(compatDotted[1]);
+  }
+  const compatHex = lower.match(/^::([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+  if (compatHex && compatHex[1] && compatHex[2]) {
+    return isPrivateIpv4(hexPairToIpv4(compatHex[1], compatHex[2]));
   }
   return false;
 }
@@ -71,8 +89,10 @@ export async function validateProbeUrl(
   }
 
   const host = parsed.hostname.toLowerCase();
-  const bareHost = host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
+  const unwrapped = host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
+  const bareHost = unwrapped.replace(/\.+$/, "");
   if (
+    !bareHost ||
     bareHost === "localhost" ||
     bareHost.endsWith(".localhost") ||
     bareHost.endsWith(".local") ||

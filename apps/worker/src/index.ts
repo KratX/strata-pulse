@@ -547,6 +547,11 @@ app.post("/api/auth/forgot-password", async (c) => {
       const rawToken = randomToken(32);
       const tokenHash = await sha256Hex(rawToken);
       const expiresAt = new Date(Date.now() + 60 * 60_000);
+      // Supersede any previous unused reset tokens for this user before issuing a new one.
+      await db
+        .update(passwordResetTokens)
+        .set({ usedAt: new Date() })
+        .where(and(eq(passwordResetTokens.userId, userRow.id), isNull(passwordResetTokens.usedAt)));
       await db.insert(passwordResetTokens).values({ userId: userRow.id, tokenHash, expiresAt });
 
       if (emailConfigured) {
@@ -817,11 +822,22 @@ app.post("/api/auth/accept-invite", async (c) => {
       .where(and(eq(workspaceMembers.workspaceId, inv.workspaceId), eq(workspaceMembers.userId, userRow.id)))
       .limit(1)
   )[0];
+  // Claim the invite atomically before inserting membership so concurrent replays cannot both succeed.
+  const [claimed] = await db
+    .update(workspaceInvites)
+    .set({ acceptedAt: now })
+    .where(and(eq(workspaceInvites.id, inv.id), isNull(workspaceInvites.acceptedAt)))
+    .returning({ id: workspaceInvites.id });
+  if (!claimed) {
+    return c.json({ error: "invite_already_used", message: "This invite link has already been used." }, 409);
+  }
+
   if (!alreadyMember) {
     const memCnt =
       (await db.select({ value: count() }).from(workspaceMembers).where(eq(workspaceMembers.workspaceId, inv.workspaceId)))[0]
         ?.value ?? 0;
     if (memCnt >= FREE_TIER_QUOTAS.maxMembers) {
+      await db.update(workspaceInvites).set({ acceptedAt: null }).where(eq(workspaceInvites.id, inv.id)).catch(() => {});
       return c.json({ error: "quota_exceeded", message: `Workspace limit reached (${FREE_TIER_QUOTAS.maxMembers} members).` }, 409);
     }
   }
@@ -830,7 +846,6 @@ app.post("/api/auth/accept-invite", async (c) => {
     .insert(workspaceMembers)
     .values({ workspaceId: inv.workspaceId, userId: userRow.id, role: inv.role })
     .onConflictDoUpdate({ target: [workspaceMembers.workspaceId, workspaceMembers.userId], set: { role: inv.role } });
-  await db.update(workspaceInvites).set({ acceptedAt: now }).where(eq(workspaceInvites.id, inv.id));
 
   const sessionUser = await createAndSetSession(
     c,
@@ -933,21 +948,32 @@ app.get("/api/auth/oauth/github/callback", async (c) => {
 
     if (!userRow) {
       const randomPass = randomToken(32);
-      [userRow] = await db
-        .insert(users)
-        .values({ email, passwordHash: await hashPasswordWeb(randomPass) })
-        .returning();
+      try {
+        [userRow] = await db
+          .insert(users)
+          .values({ email, passwordHash: await hashPasswordWeb(randomPass) })
+          .returning();
+      } catch {
+        return c.redirect(`${webOrigin}/login?error=oauth_signup_failed`, 302);
+      }
       if (!userRow) return c.redirect(`${webOrigin}/login?error=oauth_signup_failed`, 302);
-      const wsName = `${email.split("@")[0] ?? "user"}'s Workspace`;
-      const [ws] = await db.insert(workspaces).values({ name: wsName, slug: slugify(wsName), isDemo: false }).returning();
-      if (!ws) return c.redirect(`${webOrigin}/login?error=oauth_signup_failed`, 302);
-      const starterKey = await generateApiKeyWeb();
-      await Promise.all([
-        db.insert(workspaceMembers).values({ workspaceId: ws.id, userId: userRow.id, role: "admin" }),
-        db.insert(dashboardPrefs).values({ userId: userRow.id, workspaceId: ws.id, layoutJson: {}, defaultTimeRange: "15m" }),
-        db.insert(apiKeys).values({ workspaceId: ws.id, name: "Default Ingest Key", keyPrefix: starterKey.prefix, keyHash: starterKey.hash, createdBy: userRow.id }),
-      ]);
-      membership = { workspaceId: ws.id, workspaceSlug: ws.slug, workspaceName: ws.name, role: "admin" };
+      let createdWs: typeof workspaces.$inferSelect | undefined;
+      try {
+        const wsName = `${email.split("@")[0] ?? "user"}'s Workspace`;
+        [createdWs] = await db.insert(workspaces).values({ name: wsName, slug: slugify(wsName), isDemo: false }).returning();
+        if (!createdWs) throw new Error("workspace_insert_failed");
+        const starterKey = await generateApiKeyWeb();
+        await Promise.all([
+          db.insert(workspaceMembers).values({ workspaceId: createdWs.id, userId: userRow.id, role: "admin" }),
+          db.insert(dashboardPrefs).values({ userId: userRow.id, workspaceId: createdWs.id, layoutJson: {}, defaultTimeRange: "15m" }),
+          db.insert(apiKeys).values({ workspaceId: createdWs.id, name: "Default Ingest Key", keyPrefix: starterKey.prefix, keyHash: starterKey.hash, createdBy: userRow.id }),
+        ]);
+        membership = { workspaceId: createdWs.id, workspaceSlug: createdWs.slug, workspaceName: createdWs.name, role: "admin" };
+      } catch {
+        if (createdWs) await db.delete(workspaces).where(eq(workspaces.id, createdWs.id)).catch(() => {});
+        await db.delete(users).where(eq(users.id, userRow.id)).catch(() => {});
+        return c.redirect(`${webOrigin}/login?error=oauth_signup_failed`, 302);
+      }
     } else {
       membership = (
         await db
@@ -998,12 +1024,19 @@ app.post("/api/ingest/:kind", async (c) => {
   if (!payload || typeof payload !== "object") return c.json({ error: "invalid_payload" }, 400);
 
   if (kind === "logs" && Array.isArray(payload.resourceLogs)) {
+    const MAX_LOG_RECORDS = 500;
     const streams: Array<{ stream: Record<string, string>; values: Array<[string, string]> }> = [];
     for (const rl of payload.resourceLogs as Array<Record<string, unknown>>) {
       const scopeLogs = Array.isArray(rl.scopeLogs) ? (rl.scopeLogs as Array<Record<string, unknown>>) : [];
       for (const sl of scopeLogs) {
         const records = Array.isArray(sl.logRecords) ? (sl.logRecords as Array<Record<string, unknown>>) : [];
         for (const lr of records) {
+          if (streams.length >= MAX_LOG_RECORDS) {
+            return c.json(
+              { error: "payload_too_large", message: `Maximum ${MAX_LOG_RECORDS} log records per request.` },
+              413
+            );
+          }
           const attrs = redactAttributes(lr.attributes as Array<{ key: string; value: Record<string, unknown> }> | undefined);
           const getAttr = (k: string) =>
             String(attrs.find((a) => a.key === k)?.value?.stringValue ?? "");
@@ -1013,7 +1046,8 @@ app.post("/api/ingest/:kind", async (c) => {
               : JSON.stringify(lr.body ?? {});
           const safeBody = redactLogBody(rawBody);
           const rawTs = typeof lr.timeUnixNano === "string" ? lr.timeUnixNano.trim() : "";
-          const tsNs = /^\d{10,20}$/.test(rawTs) ? rawTs : `${BigInt(Date.now()) * 1_000_000n}`;
+          // Reject epoch-0 / pre-2001 timestamps that Loki drops anyway.
+          const tsNs = /^[1-9]\d{18}$/.test(rawTs) ? rawTs : `${BigInt(Date.now()) * 1_000_000n}`;
           const rawService = getAttr("service").trim().toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64);
           const rawEnv = getAttr("environment").trim().toLowerCase();
           const rawRegion = getAttr("region").trim().toLowerCase();
@@ -1031,9 +1065,12 @@ app.post("/api/ingest/:kind", async (c) => {
         }
       }
     }
+    if (streams.length === 0) {
+      return c.json({ error: "empty_payload", message: "No logRecords found in resourceLogs." }, 400);
+    }
     const ok = await grafanaLokiPush(c.env, streams);
     await db.update(apiKeys).set({ lastUsedAt: new Date() }).where(eq(apiKeys.id, found.keyId));
-    return ok ? c.json({ accepted: true, workspace: found.workspaceSlug }, 202) : c.json({ error: "loki_push_failed" }, 502);
+    return ok ? c.json({ accepted: true, count: streams.length, workspace: found.workspaceSlug }, 202) : c.json({ error: "loki_push_failed" }, 502);
   }
 
   enforceOtlpMetricsWorkspace(payload, found.workspaceSlug);
@@ -1891,9 +1928,36 @@ app.post("/api/members", async (c) => {
   const db = createDb(c.env.DATABASE_URL);
   const email = parsed.data.email.trim().toLowerCase();
   let target = (await db.select().from(users).where(eq(users.email, email)).limit(1))[0];
-  if (!target) {
+  if (target) {
+    const existingMem = (
+      await db
+        .select({ userId: workspaceMembers.userId })
+        .from(workspaceMembers)
+        .where(and(eq(workspaceMembers.workspaceId, sess.user.workspaceId), eq(workspaceMembers.userId, target.id)))
+        .limit(1)
+    )[0];
+    if (!existingMem) {
+      return c.json(
+        {
+          error: "invite_required",
+          message: "That email already belongs to another account. Create a single-use invite link instead.",
+        },
+        409
+      );
+    }
+  } else {
     if (!parsed.data.password) return c.json({ error: "password_required" }, 400);
-    [target] = await db.insert(users).values({ email, passwordHash: await hashPasswordWeb(parsed.data.password) }).returning();
+    try {
+      [target] = await db.insert(users).values({ email, passwordHash: await hashPasswordWeb(parsed.data.password) }).returning();
+    } catch (err) {
+      if (isUniqueViolation(err)) {
+        return c.json(
+          { error: "invite_required", message: "An account with that email already exists. Create an invite link instead." },
+          409
+        );
+      }
+      return c.json({ error: "failed" }, 500);
+    }
   }
   if (!target) return c.json({ error: "failed" }, 500);
   const existingMem = (await db.select({ userId: workspaceMembers.userId }).from(workspaceMembers).where(and(eq(workspaceMembers.workspaceId, sess.user.workspaceId), eq(workspaceMembers.userId, target.id))).limit(1))[0];
@@ -2333,18 +2397,22 @@ app.post("/api/onboarding/sample", async (c) => {
 });
 
 // Remote stateless Streamable HTTP MCP endpoint (`POST /api/mcp`, authenticated with `sp_live_...` API key)
-app.options("/api/mcp", (c) => {
-  return new Response(null, {
-    status: 204,
-    headers: {
-      "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type, Authorization, X-API-Key, Mcp-Session-Id",
-    },
-  });
-});
+const MCP_CORS_HEADERS: Record<string, string> = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type, Authorization, X-API-Key, Mcp-Session-Id",
+};
+
+function applyMcpCors(c: Context<{ Bindings: WorkerEnv; Variables: AppVars }>): void {
+  for (const [k, v] of Object.entries(MCP_CORS_HEADERS)) {
+    c.header(k, v);
+  }
+}
+
+app.options("/api/mcp", () => new Response(null, { status: 204, headers: MCP_CORS_HEADERS }));
 
 app.get("/api/mcp", (c) => {
+  applyMcpCors(c);
   return c.json({
     name: "stratapulse-mcp",
     version: "0.1.0",
@@ -2357,9 +2425,13 @@ app.get("/api/mcp", (c) => {
   });
 });
 
-app.delete("/api/mcp", (c) => c.body(null, 204));
+app.delete("/api/mcp", (c) => {
+  applyMcpCors(c);
+  return c.body(null, 204);
+});
 
 app.post("/api/mcp", async (c) => {
+  applyMcpCors(c);
   const auth = c.req.header("authorization") ?? "";
   const rawKey = auth.toLowerCase().startsWith("bearer ")
     ? auth.slice(7).trim()
@@ -2410,16 +2482,30 @@ app.post("/api/mcp", async (c) => {
     return c.json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, 400);
   }
 
-  void db
+  const touchLastUsed = db
     .update(apiKeys)
     .set({ lastUsedAt: new Date() })
     .where(eq(apiKeys.id, found.apiKeyId))
     .catch(() => {});
+  try {
+    c.executionCtx.waitUntil(touchLastUsed);
+  } catch {
+    void touchLastUsed;
+  }
 
   if (Array.isArray(body)) {
+    if (body.length === 0) {
+      return c.json({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Empty batch" } }, 400);
+    }
+    if (body.length > 20) {
+      return c.json(
+        { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Batch limit exceeded (max 20)." } },
+        400
+      );
+    }
     const responses = (
       await Promise.all(
-        body.slice(0, 20).map((item) =>
+        body.map((item) =>
           handleMcpRpcMessage(db, c.env, found, item as Record<string, unknown>)
         )
       )

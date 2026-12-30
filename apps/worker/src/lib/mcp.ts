@@ -327,8 +327,10 @@ export async function executeMcpTool(
       ]);
       const hasCritical = activeIncidents.some((i) => i.severity === "critical");
       const hasWarning = activeIncidents.some((i) => i.severity === "warning");
+      const hasOutage = serviceList.some((s) => s.availability !== null && s.availability < 0.9);
       const hasDegraded = serviceList.some((s) => s.status === "degraded" || s.status === "firing");
-      const overall = hasCritical ? "major_outage" : hasWarning || hasDegraded ? "degraded" : "operational";
+      const overall =
+        hasCritical || hasOutage ? "major_outage" : hasWarning || hasDegraded ? "degraded" : "operational";
       return {
         ok: true,
         data: {
@@ -894,6 +896,9 @@ export async function handleMcpRpcMessage(
   tenant: McpTenant,
   msg: JsonRpcRequest
 ): Promise<Record<string, unknown> | null> {
+  if (!msg || typeof msg !== "object" || Array.isArray(msg)) {
+    return { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid JSON-RPC 2.0 request" } };
+  }
   const id = msg.id ?? null;
   const method = typeof msg.method === "string" ? msg.method : "";
   const isNotification = msg.id === undefined || method.startsWith("notifications/");
