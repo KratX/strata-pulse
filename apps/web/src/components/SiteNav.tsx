@@ -27,12 +27,18 @@ export function SiteNav({ overlay = false }: { overlay?: boolean }) {
           <span>StrataPulse</span>
         </Link>
 
-        <nav className="hidden items-center gap-7 text-[15px] font-[470] text-[var(--ink-muted)] md:flex">
+        <nav className="hidden items-center gap-6 text-[14.5px] font-[470] text-[var(--ink-muted)] md:flex">
+          <Link href="/#features" className="hover:text-[var(--ink)]">
+            Features
+          </Link>
           <Link href="/#redaction" className="hover:text-[var(--ink)]">
             Redaction
           </Link>
-          <Link href="/#timeline" className="hover:text-[var(--ink)]">
-            Incidents
+          <Link href="/#mcp" className="hover:text-[var(--ink)]">
+            MCP
+          </Link>
+          <Link href="/status/demo" className="hover:text-[var(--ink)]">
+            Status
           </Link>
           <Link
             href="/docs"
@@ -75,11 +81,17 @@ export function SiteNav({ overlay = false }: { overlay?: boolean }) {
       >
         <div>
           <nav className="flex flex-col gap-3 px-6 py-4 text-[15px] text-[var(--ink-muted)]">
+            <Link href="/#features" onClick={() => setOpen(false)}>
+              Features
+            </Link>
             <Link href="/#redaction" onClick={() => setOpen(false)}>
               Redaction
             </Link>
-            <Link href="/#timeline" onClick={() => setOpen(false)}>
-              Incidents
+            <Link href="/#mcp" onClick={() => setOpen(false)}>
+              MCP
+            </Link>
+            <Link href="/status/demo" onClick={() => setOpen(false)}>
+              Status
             </Link>
             <Link href="/docs" onClick={() => setOpen(false)}>
               Docs

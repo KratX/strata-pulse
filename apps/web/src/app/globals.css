@@ -190,12 +190,99 @@ tr {
 }
 
 .ts-spectrum-bg {
-  background: linear-gradient(128deg, var(--spectrum-a) 0%, var(--spectrum-a) 44%, var(--spectrum-b) 100%);
+  background:
+    radial-gradient(ellipse 72% 52% at 50% -6%, rgba(91, 164, 199, 0.2), transparent 68%),
+    radial-gradient(ellipse 50% 44% at 84% 18%, rgba(70, 168, 122, 0.08), transparent 65%),
+    linear-gradient(155deg, #090e15 0%, var(--spectrum-a) 52%, #101f30 100%);
 }
 
 @media (max-width: 760px) {
   .ts-spectrum-bg {
-    background: linear-gradient(180deg, var(--spectrum-a) 0%, var(--spectrum-a) 52%, var(--spectrum-b) 100%);
+    background:
+      radial-gradient(ellipse 95% 42% at 50% 0%, rgba(91, 164, 199, 0.18), transparent 72%),
+      linear-gradient(180deg, #090e15 0%, var(--spectrum-a) 56%, #101f30 100%);
+  }
+}
+
+.sp-hero-grid {
+  background-image:
+    linear-gradient(to right, rgba(203, 213, 225, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(203, 213, 225, 0.045) 1px, transparent 1px);
+  background-size: 56px 56px;
+  mask-image: radial-gradient(ellipse 80% 72% at 50% 18%, #000 32%, transparent 100%);
+  -webkit-mask-image: radial-gradient(ellipse 80% 72% at 50% 18%, #000 32%, transparent 100%);
+}
+
+.sp-showcase-shell {
+  position: relative;
+  border-radius: 1rem;
+  border: 1px solid rgba(203, 213, 225, 0.16);
+  background: linear-gradient(180deg, rgba(18, 26, 37, 0.94) 0%, rgba(10, 15, 22, 0.98) 100%);
+  box-shadow:
+    0 32px 90px -24px rgba(0, 0, 0, 0.78),
+    0 0 0 1px rgba(255, 255, 255, 0.04) inset,
+    0 1px 0 0 rgba(237, 241, 245, 0.14) inset;
+}
+
+.sp-bento-card {
+  position: relative;
+  overflow: hidden;
+  border-radius: 0.95rem;
+  border: 1px solid var(--hairline);
+  background: linear-gradient(180deg, rgba(18, 26, 37, 0.96) 0%, rgba(12, 18, 26, 0.98) 100%);
+  transition: border-color 220ms var(--ease-smooth), transform 220ms var(--ease-smooth), box-shadow 220ms var(--ease-smooth);
+}
+.sp-bento-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    420px circle at var(--mx, 50%) var(--my, 50%),
+    rgba(91, 164, 199, 0.12),
+    transparent 62%
+  );
+  transition: opacity 280ms var(--ease-smooth);
+}
+.sp-bento-card:hover {
+  border-color: rgba(116, 184, 216, 0.34);
+  transform: translateY(-2px);
+  box-shadow: 0 18px 46px -24px rgba(0, 0, 0, 0.72);
+}
+.sp-bento-card:hover::before {
+  opacity: 1;
+}
+
+.sp-marquee-track {
+  display: flex;
+  width: max-content;
+  gap: 2.5rem;
+  animation: sp-marquee 30s linear infinite;
+}
+@keyframes sp-marquee {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+.sp-cta-frame {
+  position: relative;
+  overflow: hidden;
+  border-radius: 1.25rem;
+  border: 1px solid rgba(203, 213, 225, 0.18);
+  background:
+    radial-gradient(ellipse 68% 70% at 50% 0%, rgba(91, 164, 199, 0.16), transparent 68%),
+    linear-gradient(180deg, #121c29 0%, #0b1118 100%);
+  box-shadow: 0 1px 0 0 rgba(255, 255, 255, 0.1) inset;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sp-marquee-track {
+    animation: none;
   }
 }
 

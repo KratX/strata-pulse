@@ -29,6 +29,9 @@ export function SiteFooter() {
             <Link href="/app" className="hover:text-[var(--ink)]">
               Open console
             </Link>
+            <Link href="/status/demo" className="hover:text-[var(--ink)]">
+              Status page
+            </Link>
             <Link href="/signup" className="hover:text-[var(--ink)]">
               Create workspace
             </Link>
@@ -43,6 +46,9 @@ export function SiteFooter() {
             </Link>
             <Link href="/docs#redaction" className="hover:text-[var(--ink)]">
               Redaction rules
+            </Link>
+            <Link href="/docs#mcp" className="hover:text-[var(--ink)]">
+              MCP server
             </Link>
           </div>
           <div className="flex flex-col gap-2.5 text-[var(--ink-muted)]">
