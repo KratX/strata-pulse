@@ -426,7 +426,7 @@ export async function executeMcpTool(
           grafanaPromRangeQuery(env, `histogram_quantile(0.99, sum by (le) (rate(http_server_request_duration_seconds_bucket${sel}[5m]))) * 1000`, startSec, endSec, stepSec),
           grafanaPromQuery(env, `sum by (le) (increase(http_server_request_duration_seconds_bucket${sel}[${rangeSec}s]))`).catch(() => []),
         ]);
-        if (p50.length === 0 && tenant.isDemo) {
+        if (p50.length === 0 && tenant.isDemo && environment === "prod") {
           const synth = generateDemoMetricsSeries({ rangeSec, stepSec, endSec, region, service });
           return {
             ok: true,
@@ -481,7 +481,7 @@ export async function executeMcpTool(
           },
         };
       } catch (err) {
-        if (tenant.isDemo) {
+        if (tenant.isDemo && environment === "prod") {
           const synth = generateDemoMetricsSeries({ rangeSec, stepSec, endSec, region, service });
           return {
             ok: true,
@@ -523,9 +523,9 @@ export async function executeMcpTool(
       try {
         const [rps, errRate] = await Promise.all([
           grafanaPromRangeQuery(env, `sum(rate(http_server_requests_total${sel}[1m]))`, startSec, endSec, stepSec),
-          grafanaPromRangeQuery(env, `sum(rate(http_server_requests_total${errSel}[1m])) / clamp_min(sum(rate(http_server_requests_total${sel}[1m])), 0.001)`, startSec, endSec, stepSec),
+          grafanaPromRangeQuery(env, `(sum(rate(http_server_requests_total${errSel}[1m])) or vector(0)) / clamp_min(sum(rate(http_server_requests_total${sel}[1m])), 0.001)`, startSec, endSec, stepSec),
         ]);
-        if (rps.length === 0 && tenant.isDemo) {
+        if (rps.length === 0 && tenant.isDemo && environment === "prod") {
           const synth = generateDemoMetricsSeries({ rangeSec, stepSec, endSec, region, service });
           return {
             ok: true,
@@ -559,7 +559,7 @@ export async function executeMcpTool(
           },
         };
       } catch (err) {
-        if (tenant.isDemo) {
+        if (tenant.isDemo && environment === "prod") {
           const synth = generateDemoMetricsSeries({ rangeSec, stepSec, endSec, region, service });
           return {
             ok: true,

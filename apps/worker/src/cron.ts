@@ -1,4 +1,4 @@
-import { and, eq, gt, inArray, isNull, lt, lte, or } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNull, lt, lte, or } from "drizzle-orm";
 import type { WorkerEnv } from "./env.js";
 import { isTrue } from "./env.js";
 import { alertRules, alertSilences, auditEvents, createDb, incidents, probeResults, probes, services, workspaces } from "./db.js";
@@ -67,7 +67,8 @@ export async function runScheduledChecks(env: WorkerEnv): Promise<void> {
       .from(probes)
       .innerJoin(workspaces, eq(probes.workspaceId, workspaces.id))
       .innerJoin(services, eq(probes.serviceId, services.id))
-      .where(eq(probes.enabled, true));
+      .where(eq(probes.enabled, true))
+      .orderBy(asc(probes.createdAt));
 
     const lokiStreams: Array<{ stream: Record<string, string>; values: Array<[string, string]> }> = [];
     const metricPoints: Array<Record<string, unknown>> = [];
@@ -96,6 +97,7 @@ export async function runScheduledChecks(env: WorkerEnv): Promise<void> {
           status = res.status;
           ok = res.status === probe.expectedStatus ? 1 : 0;
           if (!ok) errMsg = `Expected HTTP ${probe.expectedStatus}, got ${res.status}`;
+          await res.body?.cancel().catch(() => {});
         } catch (err) {
           durationSec = (performance.now() - t0) / 1000;
           errMsg = err instanceof Error ? err.message : "Probe request failed";
@@ -200,7 +202,7 @@ export async function runScheduledChecks(env: WorkerEnv): Promise<void> {
       rule.metric === "probe_availability"
         ? `min(avg_over_time(probe_success${sel}[${win}]))`
         : rule.metric === "error_rate"
-          ? `sum(rate(http_server_requests_total${selector({ workspace_id: workspaceSlug, service: serviceSlug, environment, status_class: "5xx" })}[${win}])) / clamp_min(sum(rate(http_server_requests_total${sel}[${win}])), 0.001)`
+          ? `(sum(rate(http_server_requests_total${selector({ workspace_id: workspaceSlug, service: serviceSlug, environment, status_class: "5xx" })}[${win}])) or vector(0)) / clamp_min(sum(rate(http_server_requests_total${sel}[${win}])), 0.001)`
           : rule.metric === "p95_latency_ms"
             ? `histogram_quantile(0.95, sum by (le) (rate(http_server_request_duration_seconds_bucket${sel}[${win}]))) * 1000`
             : rule.metric === "p99_latency_ms"

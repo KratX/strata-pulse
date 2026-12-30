@@ -149,9 +149,10 @@ export function generateDemoMetricsSeries(opts: {
     { label: ">5s", le: "+Inf", count: 0 },
   ];
 
+  const bucketSeed = Math.floor(opts.endSec / 15);
   for (let i = 0; i < histogram.length; i += 1) {
     const wIdx = Math.max(0, Math.min(weights.length - 1, i - centerShift));
-    const jitter = 0.88 + pseudoRand(opts.endSec + i * 7) * 0.24;
+    const jitter = 0.92 + pseudoRand(bucketSeed + i * 7) * 0.16;
     histogram[i]!.count = Math.max(0, Math.round(scale * weights[wIdx]! * jitter));
   }
 

@@ -148,35 +148,42 @@ function isUuid(v: string): boolean {
 }
 
 function forceWorkspaceAttr(
-  attrs: Array<{ key: string; value: Record<string, unknown> }> | undefined,
+  attrs: unknown,
   workspaceSlug: string
 ) {
-  const cleaned = (attrs ?? []).filter((a) => a.key !== "workspace_id");
+  const cleaned = Array.isArray(attrs)
+    ? attrs.filter(
+        (a): a is { key: string; value: Record<string, unknown> } =>
+          Boolean(a && typeof a === "object" && "key" in a && (a as { key?: unknown }).key !== "workspace_id")
+      )
+    : [];
   cleaned.push({ key: "workspace_id", value: { stringValue: workspaceSlug } });
   return cleaned;
 }
 
 function enforceOtlpMetricsWorkspace(payload: Record<string, unknown>, workspaceSlug: string): void {
   if (!Array.isArray(payload.resourceMetrics)) return;
-  for (const rm of payload.resourceMetrics as Array<Record<string, unknown>>) {
-    const resource = (rm.resource ?? {}) as Record<string, unknown>;
-    resource.attributes = forceWorkspaceAttr(
-      resource.attributes as Array<{ key: string; value: Record<string, unknown> }> | undefined,
-      workspaceSlug
-    );
+  for (const rawRm of payload.resourceMetrics) {
+    if (!rawRm || typeof rawRm !== "object") continue;
+    const rm = rawRm as Record<string, unknown>;
+    const resource = rm.resource && typeof rm.resource === "object" ? (rm.resource as Record<string, unknown>) : {};
+    resource.attributes = forceWorkspaceAttr(resource.attributes, workspaceSlug);
     rm.resource = resource;
     if (!Array.isArray(rm.scopeMetrics)) continue;
-    for (const sm of rm.scopeMetrics as Array<Record<string, unknown>>) {
+    for (const rawSm of rm.scopeMetrics) {
+      if (!rawSm || typeof rawSm !== "object") continue;
+      const sm = rawSm as Record<string, unknown>;
       if (!Array.isArray(sm.metrics)) continue;
-      for (const m of sm.metrics as Array<Record<string, unknown>>) {
-        for (const key of ["gauge", "sum", "histogram"]) {
-          const body = m[key] as { dataPoints?: Array<Record<string, unknown>> } | undefined;
-          if (!body?.dataPoints) continue;
-          for (const dp of body.dataPoints) {
-            dp.attributes = forceWorkspaceAttr(
-              dp.attributes as Array<{ key: string; value: Record<string, unknown> }> | undefined,
-              workspaceSlug
-            );
+      for (const rawM of sm.metrics) {
+        if (!rawM || typeof rawM !== "object") continue;
+        const m = rawM as Record<string, unknown>;
+        for (const key of ["gauge", "sum", "histogram", "exponentialHistogram", "summary"]) {
+          const body = m[key] as { dataPoints?: unknown } | undefined;
+          if (!body || typeof body !== "object" || !Array.isArray(body.dataPoints)) continue;
+          for (const rawDp of body.dataPoints) {
+            if (!rawDp || typeof rawDp !== "object") continue;
+            const dp = rawDp as Record<string, unknown>;
+            dp.attributes = forceWorkspaceAttr(dp.attributes, workspaceSlug);
           }
         }
       }
@@ -1113,7 +1120,7 @@ app.get("/api/stream", async (c) => {
     };
     const p95Val = val(p95);
     const rpsVal = val(rps);
-    if (sess.user.isDemo && p95Val === null && rpsVal === null) {
+    if (sess.user.isDemo && envParam === "prod" && p95Val === null && rpsVal === null) {
       // Snap synthetic demo SSE timestamps to 15s grid so they align cleanly with range snapshots
       const alignedSec = Math.floor(nowSec / 15) * 15;
       const synth = synthesizeDemoPoint(alignedSec, regionParam, serviceParam);
@@ -1144,7 +1151,7 @@ app.get("/api/stream", async (c) => {
       );
     }
   } catch {
-    if (sess.user.isDemo) {
+    if (sess.user.isDemo && envParam === "prod") {
       const alignedSec = Math.floor(Math.floor(Date.now() / 1000) / 15) * 15;
       const synth = synthesizeDemoPoint(alignedSec, regionParam, serviceParam);
       lines.push(
@@ -1385,6 +1392,8 @@ app.post("/api/probes/:id/run", async (c) => {
   if (ROLE_RANK[sess.user.role] < ROLE_RANK.operator || !checkCsrf(c, sess.user)) {
     return c.json({ error: "forbidden" }, 403);
   }
+  const limited = rateLimitResponse(c, `probe-run:${sess.user.id}`, 15, 60_000);
+  if (limited) return limited;
   const id = c.req.param("id");
   if (!isUuid(id)) return c.json({ error: "invalid_id" }, 400);
   const db = createDb(c.env.DATABASE_URL);
@@ -1438,6 +1447,7 @@ app.post("/api/probes/:id/run", async (c) => {
       statusCode = res.status;
       ok = res.status === probe.expectedStatus;
       if (!ok) errorMessage = `Expected HTTP ${probe.expectedStatus}, got ${res.status}`;
+      await res.body?.cancel().catch(() => {});
     } catch (err) {
       durationMs = Math.max(0, Math.round(performance.now() - t0));
       errorMessage = err instanceof Error ? err.message : "Probe request failed";
@@ -1519,7 +1529,7 @@ app.get("/api/metrics/latency", async (c) => {
     });
     const inf = cumByLe.get("+Inf") ?? prev;
     histogram.push({ label: ">5s", le: "+Inf", count: Math.max(0, Math.round(inf - prev)) });
-    if (p50.length === 0 && sess.user.isDemo) {
+    if (p50.length === 0 && sess.user.isDemo && environment === "prod") {
       const synth = generateDemoMetricsSeries({ rangeSec, stepSec, endSec, region, service });
       return c.json({
         status: "ok",
@@ -1540,7 +1550,7 @@ app.get("/api/metrics/latency", async (c) => {
       fetchedAt: new Date().toISOString(),
     });
   } catch {
-    if (sess.user.isDemo) {
+    if (sess.user.isDemo && environment === "prod") {
       const synth = generateDemoMetricsSeries({ rangeSec, stepSec, endSec, region, service });
       return c.json({
         status: "ok",
@@ -1576,9 +1586,9 @@ app.get("/api/metrics/throughput", async (c) => {
   try {
     const [rps, errRate] = await Promise.all([
       grafanaPromRangeQuery(c.env, `sum(rate(http_server_requests_total${sel}[1m]))`, startSec, endSec, stepSec),
-      grafanaPromRangeQuery(c.env, `sum(rate(http_server_requests_total${errSel}[1m])) / clamp_min(sum(rate(http_server_requests_total${sel}[1m])), 0.001)`, startSec, endSec, stepSec),
+      grafanaPromRangeQuery(c.env, `(sum(rate(http_server_requests_total${errSel}[1m])) or vector(0)) / clamp_min(sum(rate(http_server_requests_total${sel}[1m])), 0.001)`, startSec, endSec, stepSec),
     ]);
-    if (rps.length === 0 && sess.user.isDemo) {
+    if (rps.length === 0 && sess.user.isDemo && environment === "prod") {
       const synth = generateDemoMetricsSeries({ rangeSec, stepSec, endSec, region, service });
       return c.json({
         status: "ok",
@@ -1591,7 +1601,7 @@ app.get("/api/metrics/throughput", async (c) => {
     }
     return c.json({ status: rps.length === 0 ? "no_data" : "ok", range, stepSeconds: stepSec, series: { rps: mapVals(rps), errorRate: mapVals(errRate) }, fetchedAt: new Date().toISOString() });
   } catch {
-    if (sess.user.isDemo) {
+    if (sess.user.isDemo && environment === "prod") {
       const synth = generateDemoMetricsSeries({ rangeSec, stepSec, endSec, region, service });
       return c.json({
         status: "ok",
@@ -1738,7 +1748,7 @@ app.post("/api/alert-rules", async (c) => {
   if (ROLE_RANK[sess.user.role] < ROLE_RANK.admin || !checkCsrf(c, sess.user)) return c.json({ error: "forbidden" }, 403);
   const parsed = z.object({
     serviceId: z.string().uuid(),
-    name: z.string().min(3).max(120),
+    name: z.string().trim().min(3).max(120),
     metric: AlertMetricSchema,
     operator: AlertOperatorSchema,
     threshold: z.number().finite(),
@@ -1765,7 +1775,7 @@ app.patch("/api/alert-rules/:id", async (c) => {
   if (!isUuid(id)) return c.json({ error: "invalid_id" }, 400);
   const parsed = z.object({
     enabled: z.boolean().optional(),
-    name: z.string().min(3).max(120).optional(),
+    name: z.string().trim().min(3).max(120).optional(),
     threshold: z.number().finite().optional(),
     severity: AlertSeveritySchema.optional(),
   }).safeParse(await c.req.json().catch(() => null));
@@ -1960,6 +1970,9 @@ app.post("/api/members", async (c) => {
     }
   }
   if (!target) return c.json({ error: "failed" }, 500);
+  if (target.id === sess.user.id && parsed.data.role !== "admin") {
+    return c.json({ error: "self_demotion_blocked", message: "You cannot demote your own admin role." }, 400);
+  }
   const existingMem = (await db.select({ userId: workspaceMembers.userId }).from(workspaceMembers).where(and(eq(workspaceMembers.workspaceId, sess.user.workspaceId), eq(workspaceMembers.userId, target.id))).limit(1))[0];
   if (!existingMem) {
     const memCnt = (await db.select({ value: count() }).from(workspaceMembers).where(eq(workspaceMembers.workspaceId, sess.user.workspaceId)))[0]?.value ?? 0;

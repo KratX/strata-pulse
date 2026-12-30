@@ -21,11 +21,20 @@ export function redactLogBody(raw: string): string {
 }
 
 export function redactAttributes(
-  attrs: Array<{ key: string; value: Record<string, unknown> }> | undefined
+  attrs: unknown
 ): Array<{ key: string; value: Record<string, unknown> }> {
-  return (attrs ?? []).map((a) =>
-    SENSITIVE_ATTRS.has(a.key.toLowerCase())
-      ? { key: a.key, value: { stringValue: "[REDACTED]" } }
-      : a
-  );
+  if (!Array.isArray(attrs)) return [];
+  const out: Array<{ key: string; value: Record<string, unknown> }> = [];
+  for (const raw of attrs) {
+    if (!raw || typeof raw !== "object") continue;
+    const rec = raw as { key?: unknown; value?: unknown };
+    if (typeof rec.key !== "string") continue;
+    const val = rec.value && typeof rec.value === "object" ? (rec.value as Record<string, unknown>) : {};
+    out.push(
+      SENSITIVE_ATTRS.has(rec.key.toLowerCase())
+        ? { key: rec.key, value: { stringValue: "[REDACTED]" } }
+        : { key: rec.key, value: val }
+    );
+  }
+  return out;
 }
