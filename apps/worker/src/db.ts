@@ -290,3 +290,67 @@ export function createDb(databaseUrl: string) {
   return drizzle(client, { schema });
 }
 export type WorkerDb = ReturnType<typeof createDb>;
+
+export interface RecentProbeResultRow {
+  serviceId: string;
+  probeId: string;
+  region: "us-east" | "us-west" | "eu-central" | "ap-south";
+  ok: boolean;
+  statusCode: number;
+  durationMs: number;
+  errorMessage: string | null;
+  checkedAt: Date;
+}
+
+/**
+ * Fetches the most recent N probe results per service or probe in a single SQL
+ * window-function round-trip instead of N+1 HTTP calls over neon-http.
+ */
+export async function fetchRecentProbeResults(
+  db: WorkerDb,
+  opts: {
+    workspaceId: string;
+    groupBy: "service_id" | "probe_id";
+    perGroupLimit: number;
+    since?: Date;
+  }
+): Promise<Map<string, RecentProbeResultRow[]>> {
+  const groupCol = sql.raw(opts.groupBy === "probe_id" ? "probe_id" : "service_id");
+  const sinceClause = opts.since
+    ? sql`AND checked_at > ${opts.since.toISOString()}::timestamptz`
+    : sql``;
+  const result = await db
+    .execute(sql`
+      SELECT service_id, probe_id, region, ok, status_code, duration_ms, error_message, checked_at
+      FROM (
+        SELECT
+          service_id, probe_id, region, ok, status_code, duration_ms, error_message, checked_at,
+          ROW_NUMBER() OVER (PARTITION BY ${groupCol} ORDER BY checked_at DESC) AS rn
+        FROM probe_results
+        WHERE workspace_id = ${opts.workspaceId}::uuid
+        ${sinceClause}
+      ) ranked
+      WHERE rn <= ${opts.perGroupLimit}
+      ORDER BY checked_at DESC
+    `)
+    .catch(() => ({ rows: [] as Record<string, unknown>[] }));
+
+  const map = new Map<string, RecentProbeResultRow[]>();
+  const rows = (result.rows ?? []) as Array<Record<string, unknown>>;
+  for (const r of rows) {
+    const key = String(r[opts.groupBy]);
+    const list = map.get(key) ?? [];
+    list.push({
+      serviceId: String(r.service_id),
+      probeId: String(r.probe_id),
+      region: String(r.region) as RecentProbeResultRow["region"],
+      ok: Boolean(r.ok),
+      statusCode: Number(r.status_code ?? 0),
+      durationMs: Number(r.duration_ms ?? 0),
+      errorMessage: r.error_message == null ? null : String(r.error_message),
+      checkedAt: new Date(String(r.checked_at)),
+    });
+    map.set(key, list);
+  }
+  return map;
+}

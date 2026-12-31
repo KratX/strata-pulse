@@ -1,5 +1,7 @@
 "use client";
 
+import { memo } from "react";
+
 export interface HistogramBucket {
   label: string;
   le: string;
@@ -11,7 +13,7 @@ interface LatencyHistogramProps {
   onSelectBucket?: (bucket: HistogramBucket) => void;
 }
 
-export function LatencyHistogram({ buckets, onSelectBucket }: LatencyHistogramProps) {
+export const LatencyHistogram = memo(function LatencyHistogram({ buckets, onSelectBucket }: LatencyHistogramProps) {
   const max = Math.max(1, ...buckets.map((b) => b.count));
   const total = buckets.reduce((acc, b) => acc + b.count, 0);
 
@@ -60,4 +62,4 @@ export function LatencyHistogram({ buckets, onSelectBucket }: LatencyHistogramPr
       </div>
     </div>
   );
-}
+});

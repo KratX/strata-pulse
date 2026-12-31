@@ -52,8 +52,17 @@ export function HeroPreviewCanvas() {
     const prefersReduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     let rafId = 0;
     let phase = 0.6;
+    let inView = true;
+    let pageVisible = !document.hidden;
+    let disposed = false;
+
+    const scheduleNext = () => {
+      if (prefersReduced || disposed || !inView || !pageVisible || rafId) return;
+      rafId = requestAnimationFrame(draw);
+    };
 
     const draw = () => {
+      rafId = 0;
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const rect = canvas.getBoundingClientRect();
       const w = Math.max(320, Math.floor(rect.width));
@@ -96,14 +105,40 @@ export function HeroPreviewCanvas() {
         ctx.restore();
       }
 
-      if (!prefersReduced) {
+      if (!prefersReduced && inView && pageVisible) {
         phase += 0.008;
-        rafId = requestAnimationFrame(draw);
+        scheduleNext();
       }
     };
 
+    const observer = new IntersectionObserver(
+      (entries) => {
+        inView = entries[0]?.isIntersecting ?? true;
+        if (inView) scheduleNext();
+        else if (rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+      },
+      { threshold: 0 }
+    );
+    observer.observe(canvas);
+
+    const onVisibility = () => {
+      pageVisible = !document.hidden;
+      if (pageVisible) scheduleNext();
+      else if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+
     draw();
     return () => {
+      disposed = true;
+      observer.disconnect();
+      document.removeEventListener("visibilitychange", onVisibility);
       if (rafId) cancelAnimationFrame(rafId);
     };
   }, []);

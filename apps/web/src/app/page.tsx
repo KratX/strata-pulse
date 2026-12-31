@@ -32,16 +32,7 @@ export default function LandingPage() {
         <SiteNav overlay />
 
         <div className="relative z-10 mx-auto flex w-full max-w-6xl flex-col items-center px-6 pb-20 pt-14 text-center md:pb-24 md:pt-20">
-          <Link
-            href="/status/demo"
-            className="sp-fade-up inline-flex items-center gap-2.5 rounded-full border border-[var(--hairline-strong)] bg-[#0b1118]/75 px-3.5 py-1.5 text-xs text-[#c7d2df] backdrop-blur-sm hover:border-[rgba(116,184,216,0.5)] hover:text-[var(--ink)]"
-          >
-            <span className="sp-live-dot h-2 w-2 rounded-full bg-[var(--ok)]" aria-hidden="true" />
-            <span>Demo fleet live on Cloudflare Workers</span>
-            <span className="font-mono text-[var(--accent-strong)]">Status →</span>
-          </Link>
-
-          <h1 className="sp-fade-up ts-title mt-7 max-w-4xl text-[clamp(2.5rem,6vw,5.25rem)] leading-[1.02] text-[var(--ink)]">
+          <h1 className="sp-fade-up ts-title max-w-4xl text-[clamp(2.5rem,6vw,5.25rem)] leading-[1.02] text-[var(--ink)]">
             Cloud telemetry built for 60 FPS clarity.
           </h1>
           <p className="sp-fade-up mt-6 max-w-2xl text-[clamp(1.02rem,1.45vw,1.22rem)] leading-[1.58] text-[#b9c6d6]">

@@ -4,10 +4,15 @@ const apiOrigin = process.env.INTERNAL_API_URL ?? "http://127.0.0.1:4000";
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
+  poweredByHeader: false,
   ...(process.env.NEXT_OUTPUT_STANDALONE === "true" ? { output: "standalone" } : {}),
   transpilePackages: ["@stratapulse/contracts"],
   async headers() {
     return [
+      {
+        source: "/taste/:path*",
+        headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }],
+      },
       {
         source: "/(.*)",
         headers: [

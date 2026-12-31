@@ -116,6 +116,7 @@ export function DashboardClient() {
   const urlInitializedRef = useRef(false);
   const fetchSeqRef = useRef(0);
   const fetchAbortRef = useRef<AbortController | null>(null);
+  const lastMetaFetchRef = useRef(0);
   const drilldownWindowRef = useRef<{ from: string; to: string; service?: string; region?: Region | null } | null>(null);
   // Tracks which filter scope has completed a snapshot load so an early SSE point
   // from a newly selected service is NEVER appended onto the previous service's curve.
@@ -221,7 +222,7 @@ export function DashboardClient() {
     };
   }, [services, servicesLoaded, incidents, p50, p95, p99, rps, errRate, buckets, logs, pipelineHealth, lastMetricTs, metricsSource]);
 
-  const fetchSnapshots = useCallback(async () => {
+  const fetchSnapshots = useCallback(async (forceMeta = false) => {
     if (!user) return;
     fetchAbortRef.current?.abort();
     const controller = new AbortController();
@@ -234,10 +235,12 @@ export function DashboardClient() {
     if (region) qs.set("region", region);
     if (serviceSlug) qs.set("service", serviceSlug);
 
+    const shouldFetchMeta = forceMeta || Date.now() - lastMetaFetchRef.current > 30_000 || !workspaceCache.console?.servicesLoaded;
+
     try {
       const [svcRes, incRes, latRes, thrRes, logRes] = await Promise.all([
-        fetch("/api/services", { credentials: "include", signal: controller.signal }),
-        fetch("/api/incidents?limit=25", { credentials: "include", signal: controller.signal }),
+        shouldFetchMeta ? fetch("/api/services", { credentials: "include", signal: controller.signal }) : Promise.resolve(null),
+        shouldFetchMeta ? fetch("/api/incidents?limit=25", { credentials: "include", signal: controller.signal }) : Promise.resolve(null),
         fetch(`/api/metrics/latency?${qs.toString()}`, { credentials: "include", signal: controller.signal }),
         fetch(`/api/metrics/throughput?${qs.toString()}`, { credentials: "include", signal: controller.signal }),
         pausedRef.current
@@ -246,15 +249,18 @@ export function DashboardClient() {
       ]);
       if (seq !== fetchSeqRef.current) return;
 
-      if (svcRes.ok) {
-        const d = (await svcRes.json()) as { services: ServiceSummary[] };
-        setServices(d.services);
-        setServicesError(null);
-      } else {
-        setServicesError("Could not load services.");
+      if (svcRes) {
+        if (svcRes.ok) {
+          const d = (await svcRes.json()) as { services: ServiceSummary[] };
+          setServices(d.services);
+          setServicesError(null);
+          lastMetaFetchRef.current = Date.now();
+        } else {
+          setServicesError("Could not load services.");
+        }
+        setServicesLoaded(true);
       }
-      setServicesLoaded(true);
-      if (incRes.ok) {
+      if (incRes?.ok) {
         const d = (await incRes.json()) as { incidents: Incident[] };
         setIncidents(d.incidents);
       }
@@ -333,7 +339,7 @@ export function DashboardClient() {
     let cancelled = false;
 
     const connect = () => {
-      if (cancelled) return;
+      if (cancelled || document.hidden) return;
       let receivedEventThisAttempt = false;
       const qs = new URLSearchParams({ env: environment, range });
       if (region) qs.set("region", region);
@@ -461,7 +467,9 @@ export function DashboardClient() {
           attempt = 0;
           setPollMode(true);
           setStreamStatus("connected");
-          retryTimer = window.setTimeout(connect, 5_000);
+          if (!document.hidden) {
+            retryTimer = window.setTimeout(connect, 5_000);
+          }
           return;
         }
         // Check whether the session expired so we stop looping on HTTP 401.
@@ -488,9 +496,25 @@ export function DashboardClient() {
       };
     };
 
+    const onVisibility = () => {
+      if (cancelled) return;
+      if (document.hidden) {
+        if (retryTimer !== null) {
+          window.clearTimeout(retryTimer);
+          retryTimer = null;
+        }
+        es?.close();
+        es = null;
+      } else {
+        connect();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+
     connect();
     return () => {
       cancelled = true;
+      document.removeEventListener("visibilitychange", onVisibility);
       if (retryTimer !== null) window.clearTimeout(retryTimer);
       es?.close();
     };
@@ -525,8 +549,43 @@ export function DashboardClient() {
     setPaused(false);
     setNewWhilePaused(0);
     setDrilldownBanner(null);
-    void fetchSnapshots();
+    void fetchSnapshots(true);
   }, [fetchSnapshots]);
+
+  const handleResetZoom = useCallback(() => {
+    setZoomResetVersion((v) => v + 1);
+  }, []);
+
+  const handleSelectBucket = useCallback(
+    (b: HistogramBucket) => {
+      void handleDrilldown({
+        title: `latency bucket ${b.label}`,
+        region: region || null,
+        centerIso: new Date().toISOString(),
+      });
+    },
+    [handleDrilldown, region]
+  );
+
+  const handleFilterService = useCallback(
+    (slug: string) => {
+      setServiceSlug(slug);
+      showToast(`Filtered logs & charts to ${slug}`, "info");
+    },
+    [showToast]
+  );
+
+  const handleFilterRegion = useCallback(
+    (reg: Region) => {
+      setRegion(reg);
+      showToast(`Filtered logs & charts to ${reg}`, "info");
+    },
+    [showToast]
+  );
+
+  const handleTogglePause = useCallback(() => {
+    setPaused((p) => !p);
+  }, []);
 
   const handleLoadMoreLogs = useCallback(async () => {
     if (!nextLogCursor || loadingMoreLogs) return;
@@ -773,7 +832,7 @@ export function DashboardClient() {
             <span>{servicesError}</span>
             <button
               type="button"
-              onClick={() => void fetchSnapshots()}
+              onClick={() => void fetchSnapshots(true)}
               className="sp-btn-danger"
             >
               Retry
@@ -948,17 +1007,11 @@ export function DashboardClient() {
             scopeKey={scopeKey}
             loading={metricsLoading}
             resetZoomVersion={zoomResetVersion}
-            onResetZoom={() => setZoomResetVersion((v) => v + 1)}
+            onResetZoom={handleResetZoom}
           />
           <LatencyHistogram
             buckets={buckets}
-            onSelectBucket={(b) =>
-              void handleDrilldown({
-                title: `latency bucket ${b.label}`,
-                region: region || null,
-                centerIso: new Date().toISOString(),
-              })
-            }
+            onSelectBucket={handleSelectBucket}
           />
         </div>
 
@@ -993,7 +1046,7 @@ export function DashboardClient() {
             scopeKey={scopeKey}
             loading={metricsLoading}
             resetZoomVersion={zoomResetVersion}
-            onResetZoom={() => setZoomResetVersion((v) => v + 1)}
+            onResetZoom={handleResetZoom}
           />
         </div>
       </section>
@@ -1012,17 +1065,11 @@ export function DashboardClient() {
         loadingMore={loadingMoreLogs}
         onSearchChange={setLogSearch}
         onSeverityChange={setSeverityFilter}
-        onFilterService={(slug) => {
-          setServiceSlug(slug);
-          showToast(`Filtered logs & charts to ${slug}`, "info");
-        }}
-        onFilterRegion={(reg) => {
-          setRegion(reg);
-          showToast(`Filtered logs & charts to ${reg}`, "info");
-        }}
+        onFilterService={handleFilterService}
+        onFilterRegion={handleFilterRegion}
         onLoadMore={() => void handleLoadMoreLogs()}
         onResumeLive={handleResumeLive}
-        onTogglePause={() => setPaused((p) => !p)}
+        onTogglePause={handleTogglePause}
       />
 
       <PipelineDrawer

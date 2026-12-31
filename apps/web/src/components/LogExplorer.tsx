@@ -117,7 +117,7 @@ export function LogExplorer({
     });
     ro.observe(el);
     return () => ro.disconnect();
-  }, [filtered.length]);
+  }, []);
 
   useEffect(() => {
     setActiveRowIdx((prev) => (prev >= filtered.length ? Math.max(-1, filtered.length - 1) : prev));

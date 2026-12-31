@@ -1,5 +1,6 @@
 "use client";
 
+import { memo } from "react";
 import type { ProbeHistoryPoint } from "@stratapulse/contracts";
 
 interface UptimeBarsProps {
@@ -11,7 +12,7 @@ interface UptimeBarsProps {
 /**
  * Compact uptime sparkline showing the most recent HTTP probe checks (oldest -> newest).
  */
-export function UptimeBars({ history = [], slots = 24, heightClass = "h-4" }: UptimeBarsProps) {
+export const UptimeBars = memo(function UptimeBars({ history = [], slots = 24, heightClass = "h-4" }: UptimeBarsProps) {
   const recent = history.slice(-slots);
   const padCount = Math.max(0, slots - recent.length);
 
@@ -39,4 +40,4 @@ export function UptimeBars({ history = [], slots = 24, heightClass = "h-4" }: Up
       })}
     </div>
   );
-}
+});

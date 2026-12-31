@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, inArray, isNull, lt, lte, or } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, lt, lte } from "drizzle-orm";
 import type { WorkerEnv } from "./env.js";
 import { isTrue } from "./env.js";
 import { alertRules, alertSilences, auditEvents, createDb, incidents, probeResults, probes, services, workspaces } from "./db.js";
@@ -15,28 +15,41 @@ function isBreached(value: number, op: "gt" | "gte" | "lt" | "lte", threshold: n
   return value <= threshold;
 }
 
-async function isServiceSilenced(
+async function runWithConcurrency<T>(
+  items: ReadonlyArray<T>,
+  limit: number,
+  worker: (item: T) => Promise<void>
+): Promise<void> {
+  let nextIdx = 0;
+  const runners = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (nextIdx < items.length) {
+      const idx = nextIdx++;
+      const item = items[idx];
+      if (item !== undefined) await worker(item);
+    }
+  });
+  await Promise.all(runners);
+}
+
+async function loadActiveSilences(
   db: ReturnType<typeof createDb>,
-  workspaceId: string,
-  serviceId: string,
   now: Date
-): Promise<boolean> {
+): Promise<(workspaceId: string, serviceId: string) => boolean> {
   try {
-    const active = await db
-      .select({ id: alertSilences.id })
+    const rows = await db
+      .select({ workspaceId: alertSilences.workspaceId, serviceId: alertSilences.serviceId })
       .from(alertSilences)
-      .where(
-        and(
-          eq(alertSilences.workspaceId, workspaceId),
-          lte(alertSilences.startsAt, now),
-          gt(alertSilences.endsAt, now),
-          or(isNull(alertSilences.serviceId), eq(alertSilences.serviceId, serviceId))
-        )
-      )
-      .limit(1);
-    return active.length > 0;
+      .where(and(lte(alertSilences.startsAt, now), gt(alertSilences.endsAt, now)));
+    const globalWs = new Set<string>();
+    const perSvc = new Set<string>();
+    for (const r of rows) {
+      if (r.serviceId === null) globalWs.add(r.workspaceId);
+      else perSvc.add(`${r.workspaceId}:${r.serviceId}`);
+    }
+    return (workspaceId, serviceId) =>
+      globalWs.has(workspaceId) || perSvc.has(`${workspaceId}:${serviceId}`);
   } catch {
-    return false;
+    return () => false;
   }
 }
 
@@ -74,7 +87,11 @@ export async function runScheduledChecks(env: WorkerEnv): Promise<void> {
     const metricPoints: Array<Record<string, unknown>> = [];
     const resultRows: Array<typeof probeResults.$inferInsert> = [];
 
-    for (const item of activeProbes.filter((p) => !isSyntheticDemoEndpoint(p.probe.endpoint)).slice(0, 25)) {
+    const targetProbes = activeProbes
+      .filter((p) => !isSyntheticDemoEndpoint(p.probe.endpoint))
+      .slice(0, 25);
+
+    await runWithConcurrency(targetProbes, 8, async (item) => {
       const { probe, workspaceSlug, serviceSlug, environment } = item;
       const ssrf = validateProbeUrlEdge(probe.endpoint);
       let ok = 0;
@@ -149,7 +166,7 @@ export async function runScheduledChecks(env: WorkerEnv): Promise<void> {
           ],
         });
       }
-    }
+    });
 
     if (resultRows.length > 0) {
       await db.insert(probeResults).values(resultRows).catch(() => {});
@@ -180,21 +197,24 @@ export async function runScheduledChecks(env: WorkerEnv): Promise<void> {
     }
   }
 
-  // 2. Alert evaluation (with hysteresis + eval_frozen)
-  const rules = await db
-    .select({
-      rule: alertRules,
-      workspaceSlug: workspaces.slug,
-      serviceSlug: services.slug,
-      serviceName: services.name,
-      environment: services.environment,
-    })
-    .from(alertRules)
-    .innerJoin(workspaces, eq(alertRules.workspaceId, workspaces.id))
-    .innerJoin(services, eq(alertRules.serviceId, services.id))
-    .where(eq(alertRules.enabled, true));
+  // 2. Alert evaluation (with hysteresis + eval_frozen, bounded concurrency, preloaded silences)
+  const [rules, isServiceSilenced] = await Promise.all([
+    db
+      .select({
+        rule: alertRules,
+        workspaceSlug: workspaces.slug,
+        serviceSlug: services.slug,
+        serviceName: services.name,
+        environment: services.environment,
+      })
+      .from(alertRules)
+      .innerJoin(workspaces, eq(alertRules.workspaceId, workspaces.id))
+      .innerJoin(services, eq(alertRules.serviceId, services.id))
+      .where(eq(alertRules.enabled, true)),
+    loadActiveSilences(db, now),
+  ]);
 
-  for (const item of rules) {
+  await runWithConcurrency(rules, 6, async (item) => {
     const { rule, workspaceSlug, serviceSlug, serviceName, environment } = item;
     const sel = selector({ workspace_id: workspaceSlug, service: serviceSlug, environment });
     const win = `${Math.max(60, rule.windowSeconds)}s`;
@@ -227,7 +247,7 @@ export async function runScheduledChecks(env: WorkerEnv): Promise<void> {
         .update(alertRules)
         .set({ lastEvalStatus: queryFailed ? "eval_error" : "no_data", lastEvaluatedAt: now })
         .where(eq(alertRules.id, rule.id));
-      continue;
+      return;
     }
 
     const breached = isBreached(observed, rule.operator, rule.threshold);
@@ -287,8 +307,7 @@ export async function runScheduledChecks(env: WorkerEnv): Promise<void> {
               resourceId: created.id,
               metadataJson: { ruleId: rule.id, observed },
             });
-            const silenced = await isServiceSilenced(db, rule.workspaceId, rule.serviceId, now);
-            if (!silenced) {
+            if (!isServiceSilenced(rule.workspaceId, rule.serviceId)) {
               await dispatchWorkspaceNotifications(db, rule.workspaceId, {
                 eventType: "incident.opened",
                 title: `[${rule.severity.toUpperCase()}] ${serviceName}: ${rule.name}`,
@@ -337,8 +356,7 @@ export async function runScheduledChecks(env: WorkerEnv): Promise<void> {
             resourceType: "incident",
             resourceId: r.id,
           });
-          const silenced = await isServiceSilenced(db, rule.workspaceId, rule.serviceId, now);
-          if (!silenced) {
+          if (!isServiceSilenced(rule.workspaceId, rule.serviceId)) {
             await dispatchWorkspaceNotifications(db, rule.workspaceId, {
               eventType: "incident.resolved",
               title: `Resolved: ${serviceName} — ${rule.name}`,
@@ -360,5 +378,5 @@ export async function runScheduledChecks(env: WorkerEnv): Promise<void> {
         .set({ state: "ok", pendingSince: null, healthySince: null, lastEvalStatus: "ok", lastEvaluatedAt: now })
         .where(eq(alertRules.id, rule.id));
     }
-  }
+  });
 }

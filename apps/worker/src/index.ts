@@ -31,6 +31,7 @@ import {
   auditEvents,
   createDb,
   dashboardPrefs,
+  fetchRecentProbeResults,
   incidents,
   notificationChannels,
   notificationDeliveries,
@@ -1186,31 +1187,16 @@ app.get("/api/services", async (c) => {
   if (!sess) return c.json({ error: "unauthorized" }, 401);
   const db = createDb(c.env.DATABASE_URL);
   const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000);
-  const [svcRows, activeInc] = await Promise.all([
+  const [svcRows, activeInc, byService] = await Promise.all([
     db.select().from(services).where(eq(services.workspaceId, sess.user.workspaceId)),
     db.select().from(incidents).where(and(eq(incidents.workspaceId, sess.user.workspaceId), inArray(incidents.status, ["open", "acknowledged"]))),
+    fetchRecentProbeResults(db, {
+      workspaceId: sess.user.workspaceId,
+      groupBy: "service_id",
+      perGroupLimit: 48,
+      since: since24h,
+    }),
   ]);
-
-  // Query recent checks per service so high-frequency services never starve quieter ones.
-  const perServiceEntries = await Promise.all(
-    svcRows.map(async (s) => {
-      const rows = await db
-        .select()
-        .from(probeResults)
-        .where(
-          and(
-            eq(probeResults.workspaceId, sess.user.workspaceId),
-            eq(probeResults.serviceId, s.id),
-            gt(probeResults.checkedAt, since24h)
-          )
-        )
-        .orderBy(desc(probeResults.checkedAt))
-        .limit(48)
-        .catch(() => [] as Array<typeof probeResults.$inferSelect>);
-      return [s.id, rows] as const;
-    })
-  );
-  const byService = new Map<string, Array<typeof probeResults.$inferSelect>>(perServiceEntries);
 
   return c.json({
     services: svcRows.map((s) => {
@@ -1296,20 +1282,14 @@ app.get("/api/probes", async (c) => {
   const sess = await getSession(c);
   if (!sess) return c.json({ error: "unauthorized" }, 401);
   const db = createDb(c.env.DATABASE_URL);
-  const probeRows = await db.select().from(probes).where(eq(probes.workspaceId, sess.user.workspaceId));
-  const perProbeEntries = await Promise.all(
-    probeRows.map(async (p) => {
-      const rows = await db
-        .select()
-        .from(probeResults)
-        .where(and(eq(probeResults.workspaceId, sess.user.workspaceId), eq(probeResults.probeId, p.id)))
-        .orderBy(desc(probeResults.checkedAt))
-        .limit(16)
-        .catch(() => [] as Array<typeof probeResults.$inferSelect>);
-      return [p.id, rows] as const;
-    })
-  );
-  const byProbe = new Map<string, Array<typeof probeResults.$inferSelect>>(perProbeEntries);
+  const [probeRows, byProbe] = await Promise.all([
+    db.select().from(probes).where(eq(probes.workspaceId, sess.user.workspaceId)),
+    fetchRecentProbeResults(db, {
+      workspaceId: sess.user.workspaceId,
+      groupBy: "probe_id",
+      perGroupLimit: 16,
+    }),
+  ]);
   return c.json({
     probes: probeRows.map((p) => {
       const rows = byProbe.get(p.id) ?? [];
@@ -1500,7 +1480,7 @@ app.get("/api/metrics/latency", async (c) => {
   const service = rawService && SERVICE_SLUG_RE.test(rawService) ? rawService : undefined;
   const rangeSec = TIME_RANGE_SECONDS[range];
   const stepSec = calculatePromqlStepSeconds(rangeSec, { minStepSeconds: 15, targetPoints: 600 });
-  const endSec = Math.floor(Date.now() / 1000);
+  const endSec = Math.floor(Date.now() / 15_000) * 15;
   const startSec = endSec - rangeSec;
   const sel = selector({ workspace_id: sess.user.workspaceSlug, environment, region, service });
   const mapVals = (arr: Array<{ values: Array<[number, string]> }>) =>
@@ -1576,7 +1556,7 @@ app.get("/api/metrics/throughput", async (c) => {
   const service = rawService && SERVICE_SLUG_RE.test(rawService) ? rawService : undefined;
   const rangeSec = TIME_RANGE_SECONDS[range];
   const stepSec = calculatePromqlStepSeconds(rangeSec, { minStepSeconds: 15, targetPoints: 600 });
-  const endSec = Math.floor(Date.now() / 1000);
+  const endSec = Math.floor(Date.now() / 15_000) * 15;
   const startSec = endSec - rangeSec;
   const sel = selector({ workspace_id: sess.user.workspaceSlug, environment, region, service });
   const errSel = selector({ workspace_id: sess.user.workspaceSlug, environment, region, service, status_class: "5xx" });
@@ -2258,7 +2238,7 @@ app.get("/api/public/status/:slug", async (c) => {
   if (!ws) return c.json({ error: "not_found" }, 404);
 
   const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000);
-  const [svcRows, incRows] = await Promise.all([
+  const [svcRows, incRows, bySvc] = await Promise.all([
     db
       .select({ id: services.id, name: services.name, slug: services.slug, environment: services.environment })
       .from(services)
@@ -2276,34 +2256,13 @@ app.get("/api/public/status/:slug", async (c) => {
       .where(eq(incidents.workspaceId, ws.id))
       .orderBy(desc(incidents.startedAt))
       .limit(15),
+    fetchRecentProbeResults(db, {
+      workspaceId: ws.id,
+      groupBy: "service_id",
+      perGroupLimit: 60,
+      since: since24h,
+    }),
   ]);
-
-  const perSvcEntries = await Promise.all(
-    svcRows.map(async (s) => {
-      const rows = await db
-        .select({
-          serviceId: probeResults.serviceId,
-          ok: probeResults.ok,
-          statusCode: probeResults.statusCode,
-          durationMs: probeResults.durationMs,
-          region: probeResults.region,
-          checkedAt: probeResults.checkedAt,
-        })
-        .from(probeResults)
-        .where(
-          and(
-            eq(probeResults.workspaceId, ws.id),
-            eq(probeResults.serviceId, s.id),
-            gt(probeResults.checkedAt, since24h)
-          )
-        )
-        .orderBy(desc(probeResults.checkedAt))
-        .limit(60)
-        .catch(() => []);
-      return [s.id, rows] as const;
-    })
-  );
-  const bySvc = new Map(perSvcEntries);
 
   const serviceList = svcRows.map((s) => {
     const rows = bySvc.get(s.id) ?? [];

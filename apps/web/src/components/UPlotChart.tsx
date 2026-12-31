@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import uPlot from "uplot";
 
 export interface UPlotSeriesConfig {
@@ -35,7 +35,7 @@ interface UPlotChartProps {
  * Lightweight Canvas2D uPlot wrapper that updates via requestAnimationFrame
  * without destroying/recreating the canvas or triggering full React tree work.
  */
-export function UPlotChart({
+export const UPlotChart = memo(function UPlotChart({
   data,
   series,
   height = 200,
@@ -259,7 +259,7 @@ export function UPlotChart({
       ) : null}
     </div>
   );
-}
+});
 
 function formatNum(v: number): string {
   if (Math.abs(v) >= 1000) return `${(v / 1000).toFixed(1)}k`;
