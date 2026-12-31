@@ -3,7 +3,7 @@ import readline from "node:readline";
 
 const apiKey = (process.env.STRATAPULSE_API_KEY ?? "").trim();
 const baseUrl = (
-  process.env.STRATAPULSE_URL ?? "https://stratapulse-api.kartikrawat9.workers.dev"
+  process.env.STRATAPULSE_URL ?? "https://stratapulse-api.krats.workers.dev"
 )
   .trim()
   .replace(/\/+$/, "");

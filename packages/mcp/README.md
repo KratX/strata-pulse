@@ -21,7 +21,7 @@ Add to your MCP client config (Antigravity, Claude Desktop, Claude Code, Cursor,
       "command": "node",
       "args": ["/absolute/path/to/packages/mcp/dist/index.js"],
       "env": {
-        "STRATAPULSE_URL": "https://stratapulse-api.kartikrawat9.workers.dev",
+        "STRATAPULSE_URL": "https://stratapulse-api.krats.workers.dev",
         "STRATAPULSE_API_KEY": "sp_live_YOUR_KEY"
       }
     }
@@ -37,7 +37,7 @@ If your client supports remote HTTP MCP servers directly, skip `stdio` and conne
 {
   "mcpServers": {
     "stratapulse": {
-      "url": "https://stratapulse-api.kartikrawat9.workers.dev/api/mcp",
+      "url": "https://stratapulse-api.krats.workers.dev/api/mcp",
       "headers": {
         "Authorization": "Bearer sp_live_YOUR_KEY"
       }

@@ -144,7 +144,7 @@ Content-Type: application/json
 {`{
   "mcpServers": {
     "stratapulse": {
-      "url": "https://stratapulse-api.kartikrawat9.workers.dev/api/mcp",
+      "url": "https://stratapulse-api.krats.workers.dev/api/mcp",
       "headers": {
         "Authorization": "Bearer sp_live_YOUR_KEY"
       }

@@ -8,8 +8,8 @@
 
 - **Live App:** [strata-pulse-mu.vercel.app](https://strata-pulse-mu.vercel.app/)
 - **Live Demo Status Page:** [strata-pulse-mu.vercel.app/status/demo](https://strata-pulse-mu.vercel.app/status/demo)
-- **API Edge Worker:** `https://stratapulse-api.kartikrawat9.workers.dev`
-- **Remote MCP Endpoint:** `https://stratapulse-api.kartikrawat9.workers.dev/api/mcp` (`POST`, `Authorization: Bearer sp_live_...`, protocol `2025-03-26`)
+- **API Edge Worker:** `https://stratapulse-api.krats.workers.dev`
+- **Remote MCP Endpoint:** `https://stratapulse-api.krats.workers.dev/api/mcp` (`POST`, `Authorization: Bearer sp_live_...`, protocol `2025-03-26`)
 
 ---
 
@@ -116,7 +116,7 @@ Connect any MCP-compatible client (Antigravity, Cursor, Claude Desktop) to the r
 {
   "mcpServers": {
     "stratapulse": {
-      "url": "https://stratapulse-api.kartikrawat9.workers.dev/api/mcp",
+      "url": "https://stratapulse-api.krats.workers.dev/api/mcp",
       "headers": {
         "Authorization": "Bearer sp_live_YOUR_KEY"
       }
