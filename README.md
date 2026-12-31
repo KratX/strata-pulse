@@ -9,6 +9,7 @@
 - **Live App:** [strata-pulse-mu.vercel.app](https://strata-pulse-mu.vercel.app/)
 - **Live Demo Status Page:** [strata-pulse-mu.vercel.app/status/demo](https://strata-pulse-mu.vercel.app/status/demo)
 - **API Edge Worker:** `https://stratapulse-api.kartikrawat9.workers.dev`
+- **Remote MCP Endpoint:** `https://stratapulse-api.kartikrawat9.workers.dev/api/mcp` (`POST`, `Authorization: Bearer sp_live_...`, protocol `2025-03-26`)
 
 ---
 
@@ -18,23 +19,24 @@
   - Synchronized **uPlot Canvas2D** charts for `p50`/`p95`/`p99` latency and throughput (`req/s` + dual-axis `err %`) with zoom preservation, zero-anchored Y-scales, and scope-gated SSE updates (zero cross-service spike bleed).
   - 11-bucket click-to-drill-down latency histogram and 24-check service uptime sparklines.
   - Always-live incident strip, `⌘K` / `Ctrl+K` Command Palette (with queued cross-route actions), and **Pipeline Health** self-observability drawer.
+  - Tab-visibility-aware polling (`document.hidden` pauses the 5s refresh loop and resumes on focus) and `React.memo` on charts, histogram, and sparklines so log search stays snappy.
   - Clear **`Simulated`** badge on chart headers whenever the public `demo` workspace displays synthetic series.
 - **Virtualized Structured Log Explorer**
   - Fixed-row-height windowing (`28px` rows, overscan `12`), `j`/`k` row navigation, `Enter` detail drawer, `/` search focus, click-to-filter pills on `severity`/`service`/`region`, cursor pagination (**Load older logs**), JSON/CSV export, and plain-text XSS-safe rendering.
-  - **Pre-storage secret redaction** scrubs `authorization`, `cookie`, `set-cookie`, `password`, `token`, `api_key`, and `secret` to `[REDACTED]` before logs reach Loki.
+  - **Pre-storage secret redaction** scrubs `authorization`, `cookie`, `set-cookie`, `password`, `token`, `api_key`, and `secret` to `[REDACTED]` before logs reach Loki, with guards against malformed or null OTLP payloads.
 - **Services, Probes & Public Status Pages (`/app/services`, `/status/[slug]`)**
   - Regional HTTP/HTTPS uptime checks (`us-east`, `us-west`, `eu-central`, `ap-south`) scheduled every minute via Cloudflare Cron Trigger with an SSRF guard (blocks loopback, RFC1918, link-local, metadata, multicast/reserved IPv4, IPv4-mapped/compatible/NAT64/6to4/Teredo IPv6, and trailing-dot bypasses).
-  - One-click **Run now** checks, 16-bar probe history sparklines, and public read-only status pages with `Cache-Control: public, max-age=30` (zero PII or private URLs exposed).
+  - Deterministic cron ordering (`created_at ASC`), bounded parallel probing (concurrency `8`), response body cancellation, rate-limited one-click **Run now** checks (`15/min/user`), 16-bar probe history sparklines, and public read-only status pages cached at the edge (`Cache-Control: public, max-age=30`, zero PII or private URLs exposed).
 - **Alerting, Silences & Signed Webhooks (`/app/alerts`)**
-  - Hysteresis state machine (`ok → pending → firing → resolving → ok`) with `eval_frozen` protection (never false-resolves during Prometheus outages or `no_data`), PostgreSQL partial-unique incident deduplication, live observed-metric preview in the rule creator (`error_rate` ratios, latency ms, req/s, availability), and **maintenance windows / alert silences**.
-  - Discord, Slack, and generic JSON webhook channels with delivery history logs and `X-StrataPulse-Signature` (`HMAC-SHA256`) headers.
+  - Hysteresis state machine (`ok → pending → firing → resolving → ok`) with `eval_frozen` protection (never false-resolves during Prometheus outages or `no_data`), PostgreSQL partial-unique incident deduplication, `error_rate` zero-vector safety, live observed-metric preview in the rule creator, and **maintenance windows / alert silences** (preloaded once per cron tick).
+  - Bounded concurrent alert evaluation (`6` rules in parallel) plus Discord, Slack, and generic JSON webhook channels with delivery history logs and `X-StrataPulse-Signature` (`HMAC-SHA256`) headers.
 - **Multi-Tenant Security & Auth**
-  - Isolated workspaces, RBAC (`admin`, `operator`, `viewer`), PBKDF2-SHA256 password hashes, SHA-256 hashed API keys (`sp_live_...`), opaque DB sessions, CSRF + `Origin` checks, and bounded per-isolate edge rate limiting (`429` + `Retry-After`).
-  - Self-serve signup, login, **1-click live demo**, anti-enumeration password reset (`/forgot-password`, `/reset-password`), single-use 7-day workspace invite links (`/invite/[token]`, enforces existing-account password/session proof), and optional GitHub OAuth.
+  - Isolated workspaces, RBAC (`admin`, `operator`, `viewer`, self-demotion guard), PBKDF2-SHA256 password hashes, SHA-256 hashed API keys (`sp_live_...`), opaque DB sessions, CSRF + `Origin` checks, and bounded per-isolate edge rate limiting (`429` + `Retry-After`).
+  - Self-serve signup, login, **1-click live demo**, anti-enumeration password reset (`/forgot-password`, `/reset-password`, previous unused tokens invalidated on new request), atomic single-use 7-day workspace invite links (`/invite/[token]`, existing accounts require matching session or password proof), and optional GitHub OAuth.
 - **Zero-Dependency TypeScript SDK (`@stratapulse/sdk`)**
-  - Located at [`packages/sdk`](packages/sdk) — server-side OTLP/HTTP JSON logger with `log()`, `debug()`, `info()`, `warn()`, `error()`, `captureError()`, `wrapFetch()`, and bounded retry batching.
+  - Located at [`packages/sdk`](packages/sdk) — server-side OTLP/HTTP JSON logger with `log()`, `debug()`, `info()`, `warn()`, `error()`, `captureError()`, `wrapFetch()`, and bounded retry batching (requeues only transient `5xx`/`429`/network errors).
 - **Model Context Protocol (MCP) Server (`POST /api/mcp` & `@stratapulse/mcp`)**
-  - Stateless remote Streamable HTTP MCP endpoint right inside `apps/worker` (`POST /api/mcp`, authenticated via `sp_live_...` key, `120/min` rate-limited) **plus** a zero-dependency local `stdio` bridge at [`packages/mcp`](packages/mcp).
+  - Stateless remote Streamable HTTP MCP endpoint inside `apps/worker` (`POST /api/mcp`, CORS enabled, batch validation, `waitUntil` key usage tracking, authenticated via `sp_live_...` key, `120/min` rate-limited) **plus** a zero-dependency local `stdio` bridge at [`packages/mcp`](packages/mcp).
   - Exposes 9 read tools (`get_workspace_status`, `list_services`, `list_probes`, `get_latency_metrics`, `get_throughput_metrics`, `query_logs`, `list_incidents`, `list_alert_rules`, `list_silences`) and 3 safe action tools (`run_probe_now`, `acknowledge_incident`, `create_silence`).
 
 ---
@@ -65,9 +67,9 @@ Cloudflare Worker (apps/worker — Hono + Cron Trigger * * * * *)
 ### Public Routes
 | Route | Description |
 | :--- | :--- |
-| `/` | Product landing page with interactive Canvas2D preview and architecture overview |
+| `/` | Interactive landing page with simulated region-switched command center, Canvas2D crosshair chart, Bento grid, redaction diff, timeout sandbox, auto-playing incident timeline, and SDK/MCP snippets |
 | `/status/[slug]` | Public read-only status page (e.g. `/status/demo`) with 30-check sparklines and incidents |
-| `/docs` | Integration guide (`@stratapulse/sdk`, OTLP/HTTP JSON, allowed labels, redaction, alerting) |
+| `/docs` | Integration guide (`@stratapulse/sdk`, MCP, OTLP/HTTP JSON, allowed labels, redaction, alerting) |
 | `/signup` | Self-serve workspace creation (issues a one-time `sp_live_...` ingest key) |
 | `/login` | Email/password sign-in, optional GitHub OAuth, and **1-Click Live Demo** |
 | `/forgot-password`, `/reset-password` | Password reset request & token-based update flow |
@@ -105,6 +107,50 @@ await trackedFetch("https://api.example.com/health");
 ```
 
 See [`packages/sdk/README.md`](./packages/sdk/README.md) for batching, `captureError()`, and configuration options.
+
+## MCP Quickstart (AI Agent Triage)
+
+Connect any MCP-compatible client (Antigravity, Cursor, Claude Desktop) to the remote endpoint using a workspace API key (`sp_live_...`):
+
+```json
+{
+  "mcpServers": {
+    "stratapulse": {
+      "url": "https://stratapulse-api.kartikrawat9.workers.dev/api/mcp",
+      "headers": {
+        "Authorization": "Bearer sp_live_YOUR_KEY"
+      }
+    }
+  }
+}
+```
+
+Or run the zero-dependency local `stdio` bridge (`packages/mcp`) when your client prefers a subprocess:
+
+```powershell
+pnpm --filter @stratapulse/mcp build
+$env:STRATAPULSE_API_KEY = "sp_live_YOUR_KEY"
+node packages/mcp/dist/index.js
+```
+
+## Performance & Benchmarks
+
+### Engineering Optimizations
+- **Single-query probe history (no N+1):** `GET /api/services`, `GET /api/probes`, and `GET /api/public/status/:slug` use one PostgreSQL `ROW_NUMBER()` window-function query (`fetchRecentProbeResults`) over the `(workspace_id, service_id, checked_at)` index instead of 1 HTTP round-trip per service or probe on Neon.
+- **Worker single-flight + short TTL cache:** Bounded isolate-local cache (`200` entries) coalesces concurrent calls to Grafana Cloud (`3s` PromQL instant, `4s` range with `15s`-snapped windows, `2.5s` Loki logs, `15s` health checks) and cancels unread response bodies.
+- **Concurrent edge cron:** Scheduled HTTP checks run with concurrency `8`, alert rules evaluate with concurrency `6`, and active maintenance silences are preloaded once per tick.
+- **Zero wasted browser work:** Hero Canvas2D animations pause when off-screen (`IntersectionObserver`) or in background tabs (`visibilitychange`), Console SSE polling pauses when hidden, `UPlotChart`/`LatencyHistogram`/`UptimeBars` are `React.memo`-ized, `LogExplorer` keeps a single persistent `ResizeObserver`, and `/taste/*` font assets serve `Cache-Control: public, max-age=31536000, immutable`.
+
+### Recorded Local Stack Benchmarks
+Measured across 50 requests per endpoint with 5 concurrent clients against the self-hosted Docker Compose stack (see [docs/benchmark-method.md](./docs/benchmark-method.md)):
+
+| Metric | Result |
+| :--- | :--- |
+| Logs API p95 (before cache) | `626 ms` |
+| Logs API p95 (after 2s single-flight cache) | `17.6 ms` (~35× faster) |
+| Latency API p95 | `9.2 ms` |
+| Throughput API p95 | `9.7 ms` |
+| Fault-to-incident lag (`eu-central`, 1500 ms probe timeout) | `20.1 s` |
 
 ---
 
@@ -178,6 +224,7 @@ Every push and PR to `main` runs [`.github/workflows/ci.yml`](./.github/workflow
 pnpm install --frozen-lockfile
 pnpm --filter @stratapulse/contracts build
 pnpm --filter @stratapulse/sdk build
+pnpm --filter @stratapulse/mcp build
 pnpm -r typecheck
 pnpm --filter @stratapulse/api exec tsx --test ../../tests/unit/core.test.ts
 pnpm --filter @stratapulse/api build
